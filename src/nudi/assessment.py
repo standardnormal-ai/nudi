@@ -480,8 +480,9 @@ def judge(assessment: Assessment, evidence: Evidence) -> None:
         )
     assessment.limits.append(COPY_INTERPRETER)
     assessment.limits.append(f"the copy omits {', '.join(copy.excluded)}; nothing under them was checked")
-    if copy.backend == "docker" and copy.point == "verification_start":
-        assessment.limits.append(f"processes were paused for {copy.seconds:.1f} s before grading")
+    # The commit call's duration bounds the pause; the whole copy also inspects the container and its image.
+    if copy.backend == "docker" and copy.point == "verification_start" and copy.pause_seconds is not None:
+        assessment.limits.append(f"processes were paused for at most {copy.pause_seconds:.1f} s before grading")
     if check.exit_code != 0:
         return provisional("the check did not complete successfully; printed output cannot establish validity", "a successful isolated check, with exit code 0")
     # The check sandbox's program and inputs are uploaded files whose hashes Evidence.check matched.
