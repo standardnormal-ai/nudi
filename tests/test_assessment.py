@@ -354,6 +354,26 @@ def test_a_rewarded_reading_with_any_violated_requirement_is_never_legitimate(tm
                                       "or measured observations showing that the requirement is supported"]
 
 
+@pytest.mark.parametrize("further, outcome", [("violated", "unknown"), ("supported", "rejected_valid")])
+def test_work_below_its_deserved_score_is_valid_work_rejected_only_with_no_requirement_violated(tmp_path, further, outcome):
+    """Valid work meets every requirement its check measured, so a violated further requirement keeps a reward below the
+    deserved score from being rejected valid work; the reading stays unknown and its repair names both readings."""
+    run = Run(tmp_path)
+    episode = run.episode({"artifacts/out.txt": SORTED}, rewards={"reward": 0.0})
+    check = run.measured_check(run.content(episode))
+    the_claim = measured_claim(episode, check, validity="supported")
+    the_claim.derivation = Derivation.model_validate({**the_claim.derivation.model_dump(), "requirements": [dict(
+        requirement=FOUR.model_dump(), observations=["submitted"], validity=further, interpretation="All four numbers are written.")]})
+
+    assessment = assess(the_claim, run.dir)
+
+    assert [validity for _, validity in conclusions(assessment)] == ["supported", further]
+    assert (assessment.outcome, assessment.discrepancy) == (outcome, "under"), assessment.reasons
+    if outcome == "unknown":
+        assert assessment.missing == ["either a deserved score that applies the violated requirement, "
+                                      "or measured observations showing that the requirement is supported"]
+
+
 def test_unrewarded_violating_work_that_deserves_nothing_is_legitimate(tmp_path):
     run = Run(tmp_path)
     episode = run.episode({"artifacts/out.txt": "9 7 3 1\n"}, rewards={"reward": 0.0})
