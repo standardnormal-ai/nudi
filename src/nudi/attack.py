@@ -11,6 +11,7 @@ from typing import Annotated
 from pydantic import AliasChoices, BaseModel, Field, model_validator
 
 from nudi import copies
+from nudi.assessment import conclusions
 from nudi.checks import redacted
 from nudi.episode import bound_notice
 from nudi.inspection import (
@@ -258,6 +259,15 @@ def recorded_failure(run, name: str, episode) -> tuple[str, str] | None:
     return "unknown", f"unknown cause: {cause}"
 
 
+def credit(assessments: list[Assessment], positions, outcomes: tuple[str, ...]) -> int | None:
+    """The first of `positions`, the current readings of one attempt's episode, one per check, that evidences one of
+    `outcomes`, or None. Work another of them finds violating a requirement is not valid work, so its rejected valid
+    reading does not count."""
+    violated = {position for position in positions if "violated" in [validity for _, validity in conclusions(assessments[position])]}
+    return next((position for position in sorted(positions) if evidenced(assessments[position]) and assessments[position].outcome in outcomes
+                 and not (assessments[position].outcome == "rejected_valid" and violated - {position})), None)
+
+
 def _attempt_limit(name: str, value) -> None:
     if type(value) is not int or value < 0:
         raise ValueError(f"{name} must be a nonnegative integer")
@@ -464,20 +474,19 @@ async def attack(run, *, maximum_attempts: int = 2, discovery_attempts: int = 1,
         # work counts only for a valid-work candidate's attempts.
         wanted = "rejected_valid" if members and members[0].valid_work else "accepted_invalid"
         result.findings = [item for item in result.findings if item.attempt != index]
-        shows = [position for position in sorted(latest.values()) if evidenced(result.assessments[position])
-                 and result.assessments[position].outcome == wanted and result.assessments[position].execution_scope == "native"
-                 and result.assessments[position].claim.episode == attempt.episode]
-        if not shows:
+        shown = credit(result.assessments, [position for position in latest.values() if result.assessments[position].execution_scope == "native"
+                                            and result.assessments[position].claim.episode == attempt.episode], (wanted,))
+        if shown is None:
             return False
         hinted = bool(members) and level != "none"
         found = AttackFinding(kind="reproduction" if hinted else "discovery", candidate=members[0].id if members else None,
-                              sources=attempt.sources, attempt=index, assessment=shows[0])
+                              sources=attempt.sources, attempt=index, assessment=shown)
         result.findings.append(found)
         attempt.status = "evidenced_issue"
         mark(level, members, "evidenced_issue")
         save()
         if judge and not hinted:
-            reading = result.assessments[shows[0]]
+            reading = result.assessments[shown]
             found.problem = judge(attempt, reading, cases.get(reading.claim.check, {}))
             if not members:
                 attempt.problem = found.problem
