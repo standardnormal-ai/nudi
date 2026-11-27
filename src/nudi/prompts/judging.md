@@ -39,7 +39,8 @@ print(json.dumps({"observations": observations, "results": {"deserved": deserved
 ```
 
 Every check exits 0 and prints one JSON object with `observations` and `results`
-objects and a finite `results.deserved`, as its last output line. `observations`
+objects and a finite `results.deserved`, or null only when no check can measure the
+exact score, as its last output line. `observations`
 are measured: Booleans, numbers, lists or objects. `results.deserved` is the exact
 score the cited scoring rule gives this submission, computed from this check's
 observations of every requirement that score depends on, never a bound. The scoring
