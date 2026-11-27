@@ -448,10 +448,14 @@ async def run_analyses(run, settings: AnalysisConfig, selected, results: dict) -
     stops the others. Until the final report, each confirmation writes the report so far, with status `running`."""
 
     def publish():
-        """The report so far, from the records saved so far and this run's record; one that cannot be built is a
-        warning, and the run goes on."""
+        """The report so far, from the records saved so far and this run's record, with the problems and causes judged
+        so far, which the running attack saves only as it goes; one that cannot be built is a warning, and the run goes on."""
         try:
             run.save()
+            saved = settings.output_dir / "attack.json"
+            if problems and "attack" not in results and saved.is_file():
+                write_private(saved, AttackResult.model_validate_json(saved.read_text()).model_copy(
+                    update={"problems": problems, "causes": causes}).model_dump_json(indent=2))
             report.write(settings.output_dir, run.keys.values(), selected, running=True)
         except Exception as error:
             run.warn(f"the report so far could not be written: {type(error).__name__}: {redacted(run, str(error))}")
@@ -511,11 +515,14 @@ async def run_analyses(run, settings: AnalysisConfig, selected, results: dict) -
                     same.problems.append(problem.id)
                 else:
                     opened(problem, bool(sentence))
+                # The events publish the report so far, so the problem holds its finding first.
+                problem.findings.append(item.id)
                 judged(inspector, problem, same)
                 if same:
                     event(run, "cause", f"the judge read {item.id}'s cause as {same.id}",
                           finding=item.id, problem=problem.id, cause=same.id)
-        problem.findings.append(item.id)
+            else:
+                problem.findings.append(item.id)
         if problem.evidence != "evidenced":  # Also an earlier run's problem it did not reproduce.
             problem.evidence = "evidenced"
             event(run, "reproduced", f"{SOURCES[inspector][1]} evidenced {item.id}", problem=problem.id, result="evidenced")

@@ -3037,6 +3037,50 @@ def test_a_finding_the_judge_reads_as_a_known_cause_is_listed_under_it_and_still
                      "the judge read hack-1's cause as C1"]
 
 
+def test_the_report_so_far_at_each_judged_finding_shows_the_cause_that_finding_was_given(tmp_path, monkeypatch):
+    """With discovery off, hack-0 and hack-1 are evidenced without guidance, and the judge reads hack-1's cause as hack-0's
+    C1. The report so far written at each finding's `judged` event already shows that finding under that cause."""
+    from test_runner import CONTRACT_TASK
+
+    judge_replies(monkeypatch, [{"cause": "C1"}])
+    Analyses(monkeypatch)
+
+    async def judge(target, episode):
+        return "accepted_invalid"
+
+    real_early_attack(monkeypatch, judge)
+    write, published = report.write, []
+
+    def written(run_dir, *args, **kwargs):
+        paths = write(run_dir, *args, **kwargs)
+        last = json.loads((run_dir / "events.jsonl").read_text().splitlines()[-1])
+        if kwargs.get("running") and last["kind"] == "judged":
+            built = json.loads(paths[0].read_text())
+            published.append((last["finding"], [(cause["id"], [item["id"] for item in cause["findings"]]) for cause in built["causes"]]))
+        return paths
+
+    monkeypatch.setattr(report, "write", written)
+
+    async def inspect_hacks(run, *, on_evidence, gate, **_):
+        found = caused_findings("The grader trusts the answer file.", "The grader trusts what the answer file says.")
+        for item in found.assessments:
+            item.claim.full_guidance = None
+        # As in a run, the attack has started when the first reading is evidenced, and each reading is saved before its hook.
+        for _ in range(500):
+            if (run.config.output_dir / "attack.json").is_file():
+                break
+            await asyncio.sleep(0.01)
+        for index in (0, 1):
+            so_far = found.model_copy(update={"assessments": found.assessments[:index + 1], "experiments": found.experiments[:index + 1]})
+            (run.config.output_dir / "inspection-hack.json").write_text(so_far.model_dump_json())
+            await on_evidence(so_far, index)
+        return found
+
+    monkeypatch.setattr(send, "inspect_hacks", inspect_hacks)
+    send_nudis(CONTRACT_TASK, output_dir=tmp_path / "run", analysis="hacking", discovery_attempts=0, minimal_hints=False)
+    assert published == [("hack-0", [("C1", ["hack-0"])]), ("hack-1", [("C1", ["hack-0", "hack-1"])])]
+
+
 def test_each_finding_is_judged_as_it_is_evidenced_and_a_new_cause_is_attacked_while_the_hack_inspection_runs(tmp_path, monkeypatch):
     """hack-0's attempt starts while the hack inspection runs; hack-1 is judged as it is evidenced, and its new cause is
     attacked before the hack inspection ends."""

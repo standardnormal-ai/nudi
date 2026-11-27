@@ -776,6 +776,7 @@ async def attack(run, *, maximum_attempts: int = 2, discovery_attempts: int = 1,
                     return save()
             await one(level, number, members, text, position, standing[0] if members else None)
 
+    save()  # Saved from the start, so the report so far has the problems and causes judged before any attempt.
     try:
         while True:
             # Each step follows the reproduction of the one before it: full hint, single hint, no hint.
