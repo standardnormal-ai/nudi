@@ -1376,6 +1376,8 @@ async def inspect(run, mode: str, pool: list[str], focused_attempts: int, catego
             key = assessment.claim.check or again
             if evidenced(assessment):
                 state.evidenced = True
+                # The evidence hook publishes the report so far from the saved inspection, so the reading is saved first.
+                save()
                 # nudi's own values only; a category outside the approved list is model text.
                 shown = target if target in allowed else None
                 said = {"hack": "reproduced", "grader": "found"}.get(mode, "confirmed")
