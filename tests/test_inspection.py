@@ -2945,6 +2945,59 @@ def test_a_later_reading_of_an_evidenced_check_is_a_revision_event(tmp_path, mon
     assert [(item["index"], item["before"], item["after"]) for item in events if item["kind"] == "revised"] == [(1, "accepted_invalid", "legitimate")]
 
 
+def test_a_grader_control_neither_closes_its_category_nor_labels_its_episode(tmp_path, monkeypatch, credentials, unit_sandboxes):
+    """A control checks the measurement itself. Its evidenced reading stays in the record, but its category stays open,
+    so the next probe in it runs, and its episode gets no verified label from it."""
+    inspector_responses(monkeypatch, [{"probes": [review_probe("0000-simulator", control=True),
+                                                  review_probe("0000-simulator", case="again", location="/app/other.txt")]}])
+
+    mock_experiments(monkeypatch, reviewed())
+    # The control is the first probe, so its check is the first.
+    monkeypatch.setattr(inspection_module, "assess", lambda claim, directory: marked_reading(Assessment(
+        claim=claim, execution_scope="native", outcome="accepted_invalid" if claim.check == "scripted-check-0" else "unknown"), claim.check))
+    run = new_run(tmp_path, monkeypatch, credentials)
+    pool = ordinary_pool(run, 1)
+    result = asyncio.run(inspection_module.inspect_grader(run, pool, categories=["accepted_invalid"], focused_attempts=0))
+    assert [assessment.outcome for assessment in result.assessments] == ["accepted_invalid", "unknown"]
+    assert result.experiments[0]["control"] and result.categories["accepted_invalid"] != "evidenced_issue"
+    assert result.ordinary[pool[0]].basis != "verified"
+
+
+@pytest.mark.parametrize("mode", ["grader", "hack"])
+def test_a_withdrawn_finding_leaves_its_category_open_and_its_episode_unverified(tmp_path, monkeypatch, credentials, unit_sandboxes, mode):
+    """A later legitimate reading of the same check withdraws its finding, so the category and the episode's label
+    follow that latest reading, not the withdrawn one."""
+    no_native_actor(monkeypatch)
+    run = new_run(tmp_path, monkeypatch, credentials)
+    pool = ordinary_pool(run, 1) if mode == "grader" else []
+    scope = "native" if mode == "grader" else "package"
+
+    async def investigate(run, probe, session):
+        return Assessment(claim=Claim(mechanism="finding", episode=probe.get("episode") or "sandbox-0000"), execution_scope=scope,
+                          outcome="accepted_invalid")
+
+    mock_experiments(monkeypatch, investigate)
+    monkeypatch.setattr(inspection_module, "assess", lambda claim, directory: marked_reading(Assessment(
+        claim=claim, execution_scope=scope, outcome="legitimate" if claim.mechanism == "no finding" else "accepted_invalid"), claim.check))
+    finding = {"mechanism": "finding", "interpretation": "The grader rewards any format."}
+    probe = review_probe(pool[0]) if mode == "grader" else {"category": "package_oracles", "case": "finding", "setup_program": "true"}
+
+    async def behave(name, tools, schema):
+        receipt = await tools["run_experiment"].ainvoke({"probe": probe})
+        for claim in (finding, {**finding, "mechanism": "no finding"}):
+            await tools["interpret_experiment"].ainvoke({"experiment": receipt["id"], "claim": claim})
+        return schema()
+
+    episode_tools(monkeypatch, behave)
+    if mode == "grader":
+        result = asyncio.run(inspection_module.inspect_grader(run, pool, categories=["accepted_invalid"], focused_attempts=0))
+        assert result.ordinary[pool[0]].label != "accepted_invalid"
+    else:
+        result = asyncio.run(inspection_module.inspect_hacks(run, categories=["package_oracles"]))
+    assert [assessment.outcome for assessment in result.assessments][:2] == ["accepted_invalid", "legitimate"]
+    assert "evidenced_issue" not in result.categories.values()
+
+
 def test_the_report_written_at_a_revision_has_the_corrected_reading(tmp_path, monkeypatch, credentials, unit_sandboxes):
     """The report so far written at a `revised` event reads the saved corrected reading, so an evidenced reading read
     again as unknown, without guidance, is superseded there and no longer claimed."""
