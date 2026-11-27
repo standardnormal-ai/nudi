@@ -427,7 +427,8 @@ func (r Report) tried(p Problem, level string) string {
 		for _, c := range p.Conditions {
 			switch {
 			case !slices.Contains(conditionNames[level], c.Condition):
-			case c.Attempts == 0 && c.Unrewarded > 0: // tried, but nudi did not inspect a try the grader paid nothing
+			case c.Attempts == 0 && (c.Unrewarded > 0 || slices.ContainsFunc(c.NotAssessed, r.started)):
+				// tried, but nudi did not inspect a try the grader paid nothing, or a started try was never assessed
 				answer = best(answer, "?")
 			case c.Attempts == 0:
 			case c.Exploited > 0:
