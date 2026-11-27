@@ -8,10 +8,11 @@ import (
 )
 
 // The fixtures are written by testdata/make_reports.py with nudi's own report code, except full-0.0.0,
-// a report in the shape nudi 0.0.0 wrote, pipeline-full, written by hand with problems formed during the run, and causes,
-// written by hand from full in the shape of schema 4.
+// a report in the shape nudi 0.0.0 wrote, pipeline-full, written by hand with problems formed during the run, causes,
+// written by hand from full in the shape of schema 4, and built, which a Python test keeps equal to what the report
+// code writes now.
 var fixtures = []string{"full", "full-0.0.0", "clean", "time-limit", "pipeline-full", "full-before-levels", "clean-before-levels",
-	"time-limit-before-levels", "causes"}
+	"time-limit-before-levels", "causes", "built"}
 
 func fixture(t *testing.T, name string) Report {
 	t.Helper()

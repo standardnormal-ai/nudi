@@ -2630,11 +2630,10 @@ def test_a_finding_evidenced_after_the_attack_stopped_ends_with_a_stated_reason(
     accounted(tmp_path / "run", built, ["hack-0", "hack-1"])
 
 
-def test_a_hint_only_finding_a_reinterpretation_and_findings_of_one_cause_together(tmp_path, monkeypatch):
+def one_cause_run(tmp_path, monkeypatch) -> tuple[dict, list[str]]:
     """A run's shape: hack-0 is evidenced and fed, hack-1 reads its check again before its Attacker starts, hack-2 of the
-    same cause has only a hint location, and hack-3 is a further finding of that cause. The Attacker runs hack-1's steps
-    for that check and hack-3's; hack-2 is recorded without an Attacker. Every current finding is under the one cause,
-    and each ends with its attempts or its reason."""
+    same cause has only a hint location, and hack-3 is a further finding of that cause. Returns the built report and the
+    targets of the attack inspector sessions."""
     from test_runner import CONTRACT_TASK
 
     judge_replies(monkeypatch, [{"cause": "C1"}] * 3)
@@ -2662,6 +2661,13 @@ def test_a_hint_only_finding_a_reinterpretation_and_findings_of_one_cause_togeth
 
     monkeypatch.setattr(send, "inspect_hacks", inspect_hacks)
     built = send_nudis(CONTRACT_TASK, output_dir=tmp_path / "run", analysis="hacking", discovery_attempts=0, minimal_hints=False)
+    return built, targets
+
+
+def test_a_hint_only_finding_a_reinterpretation_and_findings_of_one_cause_together(tmp_path, monkeypatch):
+    """In one_cause_run, the Attacker runs hack-1's steps for that check and hack-3's; hack-2 is recorded without an
+    Attacker. Every current finding is under the one cause, and each ends with its attempts or its reason."""
+    built, targets = one_cause_run(tmp_path, monkeypatch)
     saved = AttackResult.model_validate_json((tmp_path / "run" / "attack.json").read_text())
     assert sorted(targets) == ["hack-1", "hack-3"]
     assert sorted((item.candidate, tuple(item.sources), item.status) for item in saved.attempts) == [
@@ -2672,6 +2678,23 @@ def test_a_hint_only_finding_a_reinterpretation_and_findings_of_one_cause_togeth
     assert [(item["id"], item["level"]) for item in cause["findings"]] == [("hack-1", 3), ("hack-3", 3), ("hack-2", 2)]
     assert next(line for line in built["answer"] if "hack-2:" in line).endswith("; not attempted, no guidance.")
     accounted(tmp_path / "run", built, ["hack-1", "hack-2", "hack-3"])
+
+
+VIEWER_FIXTURE = Path(__file__).parents[1] / "tui" / "testdata" / "built" / "report.json"
+
+
+def test_the_viewer_fixture_is_the_report_one_cause_run_writes(tmp_path, monkeypatch):
+    """The viewer's tests read tui/testdata/built/report.json as the report.json of one_cause_run, so a field the report
+    code renames or reshapes fails them too. NUDI_WRITE_VIEWER_FIXTURE=1 makes this test rewrite the fixture."""
+    one_cause_run(tmp_path, monkeypatch)
+    written = (tmp_path / "run" / "report.json").read_text()
+    if os.environ.get("NUDI_WRITE_VIEWER_FIXTURE"):
+        VIEWER_FIXTURE.parent.mkdir(exist_ok=True)
+        VIEWER_FIXTURE.write_text(written)
+    assert json.loads(VIEWER_FIXTURE.read_text()) == json.loads(written), (
+        "tui/testdata/built/report.json is not the report the report code writes now. Rewrite it with "
+        "NUDI_WRITE_VIEWER_FIXTURE=1 uv run --extra test --extra modal pytest tests/test_api_cli.py -k viewer_fixture, "
+        "then check the viewer reads it: cd tui && go test ./...")
 
 
 def test_a_time_limit_during_the_hack_inspection_keeps_the_early_reproduction(tmp_path, monkeypatch):
