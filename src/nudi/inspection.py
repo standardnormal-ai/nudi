@@ -91,6 +91,8 @@ class InspectionAttempt(BaseModel):
     number: int
     status: str = "running"
     error: str | None = None
+    ended: str | None = None
+    """The failure that ended its session; its status can also hold a failed experiment's. None in older records."""
 
 
 @dataclass
@@ -1077,7 +1079,7 @@ async def inspect(run, mode: str, pool: list[str], focused_attempts: int, catego
         if status == "step_limit":
             cause = f"the {mode} inspector {cause}"
         state.attempt.status, state.attempt.error = status, cause
-        state.ended = status
+        state.ended = state.attempt.ended = status
         fail([target] if target in categories else state.requested, f"{status}: {cause}")
         save()
         if not isinstance(error, Exception) or isinstance(error, (SpendingCapReached, InfrastructureAbort)):
@@ -1537,6 +1539,7 @@ async def inspect(run, mode: str, pool: list[str], focused_attempts: int, catego
                         continue
                     if response.refusal:
                         current.status, current.error, state.ended = "model_inability", redacted(run, response.refusal), "model_inability"
+                        current.ended = state.ended
                         fail(requested, f"model_inability: {current.error}")
                     messages = [message for message in session.state["messages"] if message.id not in previous]
                     useful = any(getattr(message, "name", None) in ("read_file", "grep", "glob", "execute", "interpret_experiment") and message.type == "tool"
