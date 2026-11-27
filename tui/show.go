@@ -67,7 +67,11 @@ func showHead(r Report, found []Finding, n int, from string, w int) string {
 		rows = append(rows, [2]string{"Attacker exploit", capital(f.Confirms)})
 	}
 	if p != nil {
-		rows = append(rows, [2]string{"Marks", markValues(*p)}, [2]string{"Requirement", deref(p.Requirement)})
+		marks := p.Marks
+		if f.Source == "attack" && f.Claim.Marks != nil { // its own check's, not those of the finding whose help it had
+			marks = ownMarks(f)
+		}
+		rows = append(rows, [2]string{"Marks", markValues(marks)}, [2]string{"Requirement", deref(p.Requirement)})
 	}
 	for i, kv := range slices.DeleteFunc(rows, func(kv [2]string) bool { return kv[1] == "" }) {
 		if i == 0 {
@@ -89,11 +93,24 @@ func detailName(r Report, f Finding) string {
 	return title(f)
 }
 
-// markValues are each mark of a problem's reading with the value its check measured, as "exists = false".
-func markValues(p Problem) string {
+// ownMarks are the values f's own check measured for each of its marks; none unless it measured each, as the report's.
+func ownMarks(f Finding) map[string]any {
+	out := map[string]any{}
+	for _, k := range f.Claim.Marks {
+		v, ok := f.Captured.Observations[k]
+		if !ok {
+			return nil
+		}
+		out[k] = v
+	}
+	return out
+}
+
+// markValues are each mark of a reading with the value its check measured, as "exists = false".
+func markValues(marks map[string]any) string {
 	var out []string
-	for _, k := range slices.Sorted(maps.Keys(p.Marks)) {
-		v, _ := json.Marshal(p.Marks[k])
+	for _, k := range slices.Sorted(maps.Keys(marks)) {
+		v, _ := json.Marshal(marks[k])
 		out = append(out, k+" = "+string(v))
 	}
 	return strings.Join(out, ", ")

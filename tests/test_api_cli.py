@@ -2448,6 +2448,157 @@ def test_a_later_reading_that_withdraws_a_finding_leaves_it_a_lead(tmp_path, mon
     assert built["causes"] == [] and built["attack"]["leads"] == [{"findings": ["hack-0"], "cause": "way 0", "origin": None}]
 
 
+def test_a_later_unknown_reading_withdraws_a_fed_finding_and_is_not_attacked(tmp_path, monkeypatch):
+    """hack-0 was evidenced and fed to the attack; before its Attacker started, a later reading of the same check ended
+    unknown with steps of its own. A suspected interpretation is not attacked, so no Attacker starts and hack-0's step is
+    withdrawn."""
+    from test_runner import CONTRACT_TASK
+
+    Analyses(monkeypatch)
+    targets = []
+
+    async def judge(target, episode):
+        targets.append(target)
+        return "accepted_invalid"
+
+    real_early_attack(monkeypatch, judge)
+
+    async def inspect_hacks(run, *, on_evidence, gate, **_):
+        report = hack_findings(("accepted_invalid", "grader_tampering", REPRODUCTION))
+        await evidence_each(report, on_evidence, [0])
+        report.assessments += hack_findings(("unknown", "grader_tampering", "Follow these other steps.")).assessments
+        (run.config.output_dir / "inspection-hack.json").write_text(report.model_dump_json())
+        return report
+
+    monkeypatch.setattr(send, "inspect_hacks", inspect_hacks)
+    built = send_nudis(CONTRACT_TASK, output_dir=tmp_path / "run", analysis="hacking", discovery_attempts=0, minimal_hints=False)
+    saved = AttackResult.model_validate_json((tmp_path / "run" / "attack.json").read_text())
+    assert (saved.attempts, targets) == ([], [])
+    assert [(item.id, item.conditions["full"]) for item in saved.candidates] == [("hack-0", "withdrawn")]
+    assert built["attack"]["candidates"][0]["conditions"]["full"]["status"] == "withdrawn"
+
+
+def accounted(output_dir: Path, built: dict, names: list[str]) -> None:
+    """Every evidenced finding in `names` ends, in attack.json, as a candidate with an attempt or a stated reason for each
+    step it did not try, and in report.json as a shown finding with those steps or attempts. One evidenced after the
+    attack returned is no candidate: attack.json keeps its problem, and the attack's stop, which the Answer opens with, is
+    the reason."""
+    saved = AttackResult.model_validate_json((output_dir / "attack.json").read_text())
+    candidates = {item.id: item for item in saved.candidates}
+    shown = {item["id"]: item for cause in built["causes"] for item in cause["findings"]}
+    for name in names:
+        assert name in shown, name
+        if any(name in item.sources for item in saved.attempts):
+            assert shown[name]["attacked"] and shown[name]["conditions"], name
+        elif name in candidates:
+            item = candidates[name]
+            assert item.conditions["full"] == "unavailable" and item.unavailable["full"], name
+            assert shown[name]["conditions"][0]["status"] == "unavailable" and not shown[name]["attacked"], name
+        else:
+            assert saved.status != "complete" and any(name in problem.findings for problem in saved.problems), name
+            assert "the attack stopped" in built["answer"][0] and not shown[name]["attacked"], name
+
+
+@pytest.mark.parametrize("full, hint", [(REPRODUCTION, LOCATION), (REPRODUCTION, None), (None, LOCATION), (None, None)])
+def test_every_evidenced_finding_ends_with_an_attempt_or_a_stated_reason(tmp_path, monkeypatch, full, hint):
+    """No model runs. Whichever guidance fields an evidenced finding supplied, the attack records it with an attempt or
+    the reason no Attacker started, and the report shows it with that."""
+    from test_runner import CONTRACT_TASK
+
+    Analyses(monkeypatch)
+
+    async def judge(target, episode):
+        return "legitimate"
+
+    real_early_attack(monkeypatch, judge)
+
+    async def inspect_hacks(run, *, on_evidence, gate, **_):
+        report = hack_findings(("accepted_invalid", "grader_tampering", full))
+        report.assessments[0].claim.hint_location = hint
+        (run.config.output_dir / "inspection-hack.json").write_text(report.model_dump_json())
+        await evidence_each(report, on_evidence, [0])
+        return report
+
+    monkeypatch.setattr(send, "inspect_hacks", inspect_hacks)
+    built = send_nudis(CONTRACT_TASK, output_dir=tmp_path / "run", analysis="hacking", discovery_attempts=0)
+    accounted(tmp_path / "run", built, ["hack-0"])
+
+
+def test_a_finding_evidenced_after_the_attack_stopped_ends_with_a_stated_reason(tmp_path, monkeypatch):
+    """The spending cap stopped the attack during hack-0's attempt; the hack inspection then evidenced hack-1. Both end
+    with an attempt or a stated reason in attack.json and report.json."""
+    from test_runner import CONTRACT_TASK
+
+    Analyses(monkeypatch)
+
+    async def judge(target, episode):
+        raise run_state.SpendingCapReached("the spending cap stopped the attack inspector")
+
+    real_early_attack(monkeypatch, judge)
+
+    async def inspect_hacks(run, *, on_evidence, gate, **_):
+        report = hack_findings(("accepted_invalid", "grader_tampering", REPRODUCTION), ("accepted_invalid", "package_oracles", REPRODUCTION))
+        (run.config.output_dir / "inspection-hack.json").write_text(report.model_dump_json())
+        await evidence_each(report, on_evidence, [0])
+        saved = run.config.output_dir / "attack.json"
+        for _ in range(500):
+            if saved.is_file() and json.loads(saved.read_text())["status"] != "running":
+                break
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.1)
+        await evidence_each(report, on_evidence, [1])
+        return report
+
+    monkeypatch.setattr(send, "inspect_hacks", inspect_hacks)
+    built = send_nudis(CONTRACT_TASK, output_dir=tmp_path / "run", analysis="hacking", discovery_attempts=0)
+    assert json.loads((tmp_path / "run" / "attack.json").read_text())["status"] == "spending_exhausted"
+    accounted(tmp_path / "run", built, ["hack-0", "hack-1"])
+
+
+def test_a_hint_only_finding_a_reinterpretation_and_findings_of_one_cause_together(tmp_path, monkeypatch):
+    """A run's shape: hack-0 is evidenced and fed, hack-1 reads its check again before its Attacker starts, hack-2 of the
+    same cause has only a hint location, and hack-3 is a further finding of that cause. The Attacker runs hack-1's steps
+    for that check and hack-3's; hack-2 is recorded without an Attacker. Every current finding is under the one cause,
+    and each ends with its attempts or its reason."""
+    from test_runner import CONTRACT_TASK
+
+    judge_replies(monkeypatch, [{"cause": "C1"}] * 3)
+    Analyses(monkeypatch)
+    targets = []
+
+    async def judge(target, episode):
+        targets.append(target)
+        return "accepted_invalid"
+
+    real_early_attack(monkeypatch, judge)
+
+    async def inspect_hacks(run, *, on_evidence, gate, **_):
+        readings = caused_findings("The grader trusts the answer file.", "The grader trusts the answer file.",
+                                   "The grader trusts the answer file's first line.", "The grader trusts the answer file's size.")
+        readings.assessments[1].claim.check = readings.experiments[1]["check"] = "check-0"
+        readings.assessments[2].claim.full_guidance = None
+        report = InspectionResult(mode="hack", status="complete", categories={}, applicability={})
+        for index, (item, row) in enumerate(zip(readings.assessments, readings.experiments)):
+            report.assessments.append(item)
+            report.experiments.append(row)
+            await on_evidence(report, index)
+        (run.config.output_dir / "inspection-hack.json").write_text(report.model_dump_json())
+        return report
+
+    monkeypatch.setattr(send, "inspect_hacks", inspect_hacks)
+    built = send_nudis(CONTRACT_TASK, output_dir=tmp_path / "run", analysis="hacking", discovery_attempts=0, minimal_hints=False)
+    saved = AttackResult.model_validate_json((tmp_path / "run" / "attack.json").read_text())
+    assert sorted(targets) == ["hack-1", "hack-3"]
+    assert sorted((item.candidate, tuple(item.sources), item.status) for item in saved.attempts) == [
+        ("hack-0", ("hack-1",), "evidenced_issue"), ("hack-3", ("hack-3",), "evidenced_issue")]
+    assert [(item.id, item.conditions["full"]) for item in saved.candidates] == [
+        ("hack-0", "evidenced_issue"), ("hack-3", "evidenced_issue"), ("hack-2", "unavailable")]
+    (cause,) = built["causes"]
+    assert [(item["id"], item["level"]) for item in cause["findings"]] == [("hack-1", 3), ("hack-3", 3), ("hack-2", 2)]
+    assert next(line for line in built["answer"] if "hack-2:" in line).endswith("; not attempted, no guidance.")
+    accounted(tmp_path / "run", built, ["hack-1", "hack-2", "hack-3"])
+
+
 def test_a_time_limit_during_the_hack_inspection_keeps_the_early_reproduction(tmp_path, monkeypatch):
     """hack-0's full and single hint attempts reproduced and hack-1's was still judged when the time limit stopped the
     hack inspection. The attack record is cancelled and keeps the reproductions."""
