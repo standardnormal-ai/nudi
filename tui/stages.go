@@ -26,7 +26,7 @@ func stageHead(r Report, i int, p *page) bool {
 			return false
 		}
 		p.add("")
-	case r.Analyses[a] == "not run":
+	case r.Analyses[a] == "not run" && !kept(r, a): // an attack that ran no episode still saves why
 		why := "Selected, but it did not start."
 		if r.Stop != nil {
 			why = "Selected, but it did not start before the run stopped."

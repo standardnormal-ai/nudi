@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
 	"errors"
@@ -483,14 +484,14 @@ func load(dir string) (Report, error) {
 	}
 	// Report text comes from models, so characters that a terminal would obey or reorder are dropped first.
 	var raw any
-	if err := json.Unmarshal(b, &raw); err != nil {
+	if err := decode(b, &raw); err != nil {
 		return Report{}, fmt.Errorf("%s: %w", path, err)
 	}
 	if b, err = json.Marshal(clean(raw)); err != nil {
 		return Report{}, err
 	}
 	var r Report
-	if err := json.Unmarshal(b, &r); err != nil {
+	if err := decode(b, &r); err != nil {
 		return Report{}, fmt.Errorf("%s: %w", path, err)
 	}
 	switch {
@@ -740,6 +741,27 @@ func (p Problem) judged() bool { return p.ReadAs && p.Source == "Attacker" && p.
 // notAttackedAlone says whether p is an inspector finding read as its cause that no Attacker was given the help of.
 func (p Problem) notAttackedAlone() bool {
 	return p.ReadAs && !p.judged() && (p.Attacked == nil || !*p.Attacked)
+}
+
+// notAttackedWhy says why no Attacker attacked such a finding: its full condition's status in words, as for any
+// finding, or, in an older report that records none, that its cause's Attacker stood for it.
+func (p Problem) notAttackedWhy() string {
+	for _, c := range p.Conditions {
+		if w, ok := notTestedWords[c.Status]; ok && c.Condition == "full" {
+			return "not tested, " + w
+		}
+	}
+	return "not attacked on its own"
+}
+
+// decode reads JSON into v, keeping the digits of each number an any holds, which a float64 would round.
+func decode(b []byte, v any) error {
+	if !json.Valid(b) {
+		return json.Unmarshal(b, v) // its syntax error, also for data after the value
+	}
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.UseNumber()
+	return d.Decode(v)
 }
 
 // shown is the run folder's name for display only, cleaned as report text is; files are read through the name as given.

@@ -609,8 +609,8 @@ func causesTable(r Report, found []Finding, p *page) {
 // causeRows are cause c's row under its number, and when it is open its findings, indented: each by its short name on
 // one line, with on a dim line why its cells are empty or dim, and its type when it differs from the cause's.
 func causeRows(r Report, found []Finding, c Cause, widths []int, cells func(string, []Problem, int) []string, p *page) {
-	// Under its sentence, how many findings it has, and why it has no level or how many of them no Attacker attacked on
-	// their own; a run without Attacker tries attacked none.
+	// Under its sentence, how many findings it has, and why it has no level or how many of them read as it no Attacker
+	// attacked; a run without Attacker tries attacked none.
 	var notes []string
 	if len(c.Findings) > 1 {
 		notes = append(notes, fmt.Sprintf("%d findings", len(c.Findings)))
@@ -620,7 +620,7 @@ func causeRows(r Report, found []Finding, c Cause, widths []int, cells func(stri
 	case c.Level == 0 && !slices.ContainsFunc(c.Findings, func(f Problem) bool { return !f.ReadAs }):
 		notes = append(notes, "no level of its own, only findings associated to it")
 	case alone > 0 && len(r.Attack.Attempts) > 0:
-		notes = append(notes, fmt.Sprintf("%d not attacked on %s own", alone, map[bool]string{true: "its", false: "their"}[alone == 1]))
+		notes = append(notes, fmt.Sprintf("%d not attacked", alone))
 	}
 	// A folded row keeps its sentence to one line; opening the cause, or for one finding the finding, shows it whole.
 	key := "cause " + c.ID
@@ -655,7 +655,7 @@ func causeRows(r Report, found []Finding, c Cause, widths []int, cells func(stri
 		case f.judged():
 			why = append(why, "associated to this cause")
 		case f.notAttackedAlone() && len(r.Attack.Attempts) > 0: // a run without Attacker tries attacked none
-			why = append(why, "not attacked on its own")
+			why = append(why, f.notAttackedWhy())
 		}
 		if t := resultType(f); t != "" && t != causeType(c.Findings) {
 			why = append(why, t)

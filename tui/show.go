@@ -66,12 +66,17 @@ func showHead(r Report, found []Finding, n int, from string, w int) string {
 	if f.Confirms != "" {
 		rows = append(rows, [2]string{"Attacker exploit", capital(f.Confirms)})
 	}
+	var marks map[string]any
 	if p != nil {
-		marks := p.Marks
-		if f.Source == "attack" && f.Claim.Marks != nil { // its own check's, not those of the finding whose help it had
-			marks = ownMarks(f)
-		}
-		rows = append(rows, [2]string{"Marks", markValues(marks)}, [2]string{"Requirement", deref(p.Requirement)})
+		marks = p.Marks
+	}
+	// An Attacker reading has its own check's marks, not those of the finding whose help it had, also with no problem.
+	if f.Source == "attack" && f.Claim.Marks != nil {
+		marks = ownMarks(f)
+	}
+	rows = append(rows, [2]string{"Marks", markValues(marks)})
+	if p != nil {
+		rows = append(rows, [2]string{"Requirement", deref(p.Requirement)})
 	}
 	for i, kv := range slices.DeleteFunc(rows, func(kv [2]string) bool { return kv[1] == "" }) {
 		if i == 0 {
@@ -224,7 +229,7 @@ func timeline(r Report, f *Finding, p *Problem, w int) []string {
 // on its own; a help no try was given says why, when the report records it.
 func triesSteps(r Report, p Problem, w int) [][]string {
 	if p.notAttackedAlone() {
-		return [][]string{step(violet, "attacker", "not attacked on its own", "", w)}
+		return [][]string{step(violet, "attacker", p.notAttackedWhy(), "", w)}
 	}
 	var out [][]string
 	for _, level := range []string{"minimal", "full", "none"} {

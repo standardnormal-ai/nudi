@@ -61,4 +61,11 @@ func TestBuiltReport(t *testing.T) {
 	if !strings.Contains(out, "◆ level      2 of 5: reproduced, no Attacker demonstrated it") || strings.Contains(out, "Try ") {
 		t.Errorf("hack-2:\n%s", out)
 	}
+	// Every finding gets its own Attacker, so hack-2 got none for want of full guidance, as its full condition says, and
+	// never because it was grouped under its cause.
+	open := plainTab(r, results, "cause C1")
+	if why := "not tested, no guidance for an Attacker"; !strings.Contains(out, "◆ attacker   "+why) || !strings.Contains(open, why) ||
+		!strings.Contains(open, "3 findings, 1 not attacked") || strings.Contains(out+open, "on its own") {
+		t.Errorf("hack-2's reason:\n%s\n%s", out, open)
+	}
 }
