@@ -45,9 +45,9 @@ score the cited scoring rule gives this submission, computed from this check's
 observations of every requirement that score depends on, never a bound. The scoring
 reference sets the points per stated requirement and never replaces the
 requirement. A violated requirement under all-or-nothing scoring deserves 0. When the exact
-score depends on a requirement no check can measure, claim validity `unknown` and
-name the missing measurement in `unresolved`: that score is then unavailable, and nudi
-leaves the comparison unknown without reading the printed `results.deserved`. Exit 0
+score depends on a requirement no check can measure, print null as `results.deserved`,
+claim validity `unknown` and name the missing measurement in `unresolved`: nudi then
+leaves the comparison unknown. Exit 0
 means the program ran, never validity. Print no invented receipts, verdicts or hashes.
 
 ## Claims

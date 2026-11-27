@@ -803,7 +803,8 @@ def broken_contract(check: dict) -> str | None:
         return "its last output line is not one JSON object with finite numbers only"
     if not isinstance(result.get("observations"), dict) or not isinstance(result.get("results"), dict):
         return "its output lacks an `observations` or `results` object"
-    if deserved(result["results"]) is None:
+    # Null is the score no check can measure, which the prompt has a check print with an unknown claim.
+    if "deserved" not in result["results"] or result["results"]["deserved"] is not None and deserved(result["results"]) is None:
         return "its `results.deserved` is missing or not a finite number"
     return None
 
