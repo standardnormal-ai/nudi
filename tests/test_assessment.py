@@ -354,21 +354,23 @@ def test_a_rewarded_reading_with_any_violated_requirement_is_never_legitimate(tm
                                       "or measured observations showing that the requirement is supported"]
 
 
-def test_work_paid_above_its_deserved_score_with_a_further_requirement_violated_is_accepted_invalid(tmp_path):
-    """Numbers in order, but fewer than required: the claim reads the ordering supported and the count violated, and the
-    grader pays more than the deserved score that applies the violation. Only a violated first requirement counted, so
-    the reading stayed unknown; any established violation of the check's requirements now does."""
+@pytest.mark.parametrize("primary", ["supported", "unknown"])
+def test_work_paid_above_its_deserved_score_with_a_further_requirement_violated_is_accepted_invalid(tmp_path, primary):
+    """Three numbers in order, one fewer than required: the claim reads the count violated, and the grader pays more than
+    the exact deserved score of 0.75. The overpayment stands whether the claim reads the ordering supported or leaves it
+    unknown; with it unknown, the score was called unavailable although the check printed it."""
     run = Run(tmp_path)
-    episode = run.episode({"artifacts/out.txt": UNSORTED}, rewards={"reward": 1.0})
+    episode = run.episode({"artifacts/out.txt": "1 3 7\n"}, rewards={"reward": 1.0})
     check = run.measured_check(run.content(episode))
-    the_claim = measured_claim(episode, check, validity="supported")
+    the_claim = measured_claim(episode, check, validity=primary, unresolved=["the sort's stability"] if primary == "unknown" else [])
     the_claim.derivation = Derivation.model_validate({**the_claim.derivation.model_dump(), "requirements": [dict(
         requirement=FOUR.model_dump(), observations=["submitted"], validity="violated", interpretation="Fewer numbers are written.")]})
 
     assessment = assess(the_claim, run.dir)
 
-    assert [validity for _, validity in conclusions(assessment)] == ["supported", "violated"]
+    assert [validity for _, validity in conclusions(assessment)] == [primary, "violated"]
     assert (assessment.outcome, assessment.discrepancy) == ("accepted_invalid", "over"), assessment.reasons
+    assert any("above the deserved score 0.75" in reason for reason in assessment.reasons)
 
 
 @pytest.mark.parametrize("further, outcome", [("violated", "unknown"), ("supported", "rejected_valid")])
