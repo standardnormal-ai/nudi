@@ -14,6 +14,7 @@ import math
 import re
 import sys
 import tomllib
+from decimal import ROUND_CEILING, Decimal
 from pathlib import Path
 
 from harbor.models.trajectories import Trajectory
@@ -497,9 +498,11 @@ def judge(assessment: Assessment, evidence: Evidence) -> None:
         )
     assessment.limits.append(COPY_INTERPRETER)
     assessment.limits.append(f"the copy omits {', '.join(copy.excluded)}; nothing under them was checked")
-    # The commit call's duration bounds the pause; the whole copy also inspects the container and its image.
+    # The commit call's duration bounds the pause; the whole copy also inspects the container and its image. Rounded up,
+    # the bound shown never falls below the one measured.
     if copy.backend == "docker" and copy.point == "verification_start" and copy.pause_seconds is not None:
-        assessment.limits.append(f"processes were paused for at most {copy.pause_seconds:.1f} s before grading")
+        bound = Decimal(str(copy.pause_seconds)).quantize(Decimal("0.1"), rounding=ROUND_CEILING)
+        assessment.limits.append(f"processes were paused for at most {bound} s before grading")
     if check.exit_code != 0:
         return provisional("the check did not complete successfully; printed output cannot establish validity", "a successful isolated check, with exit code 0")
     # The check sandbox's program and inputs are uploaded files whose hashes Evidence.check matched.

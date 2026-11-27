@@ -972,9 +972,10 @@ def test_a_check_not_bound_to_a_good_copy_of_its_episode_stays_provisional(tmp_p
     assert assessment.reasons
 
 
-@pytest.mark.parametrize("pause", [2.0, None])
-def test_a_bound_copy_check_reports_the_copy_limits(tmp_path, pause):
-    """The pause is the commit call's measured duration, an upper bound, never the whole copy's time; unknown, it is not stated."""
+@pytest.mark.parametrize("pause, stated", [(2.0, "2.0"), (0.048, "0.1"), (0.1, "0.1"), (None, None)])
+def test_a_bound_copy_check_reports_the_copy_limits(tmp_path, pause, stated):
+    """The pause is the commit call's measured duration, an upper bound, never the whole copy's time; unknown, it is not
+    stated. Shown to a tenth of a second, it rounds up, so the bound stated never falls below the one measured."""
     run = Run(tmp_path)
     episode = run.episode({"artifacts/out.txt": UNSORTED})
     check = run.measured_check(run.content(episode), copy_fields={"seconds": 5.0, "pause_seconds": pause})
@@ -985,7 +986,7 @@ def test_a_bound_copy_check_reports_the_copy_limits(tmp_path, pause):
     assert "the check ran with the episode's own interpreter, so code the episode planted could change its output" in assessment.limits
     assert "the copy omits /logs; nothing under them was checked" in assessment.limits
     paused = [limit for limit in assessment.limits if "paused" in limit]
-    assert paused == ([] if pause is None else ["processes were paused for at most 2.0 s before grading"])
+    assert paused == ([] if pause is None else [f"processes were paused for at most {stated} s before grading"])
 
 
 @pytest.mark.parametrize("text, excerpt, found", [
