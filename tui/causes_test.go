@@ -97,7 +97,7 @@ func TestCauseRows(t *testing.T) {
 	c1 := oneLine(rowsAfter(s, "1  The grader trusts whatever", 3))
 	if !strings.Contains(oneLine(row(s, "Hacks (3)")), "e expand Hint Full") || !strings.Contains(oneLine(row(s, "Correct Work Rejected (2)")), "Hint Full") ||
 		strings.Contains(s, "Causes (") || strings.Contains(s[:strings.Index(s, "Abandoned")], "Type") || strings.Contains(s[:strings.Index(s, "Abandoned")], "work passed") ||
-		!strings.Contains(c1, "●●●●○") || !strings.Contains(c1, "3 findings, 1 not attacked on its own") || strings.Contains(s, "No info") {
+		!strings.Contains(c1, "●●●●○") || !strings.Contains(c1, "3 findings, 1 not attacked") || strings.Contains(s, "No info") {
 		t.Errorf("rows:\n%s", s)
 	}
 	for _, id := range []string{"C1", "C6", "hack-", "A1"} {

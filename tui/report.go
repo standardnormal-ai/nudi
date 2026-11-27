@@ -742,6 +742,17 @@ func (p Problem) notAttackedAlone() bool {
 	return p.ReadAs && !p.judged() && (p.Attacked == nil || !*p.Attacked)
 }
 
+// notAttackedWhy says why no Attacker attacked such a finding: its full condition's status in words, as for any
+// finding, or, in an older report that records none, that its cause's Attacker stood for it.
+func (p Problem) notAttackedWhy() string {
+	for _, c := range p.Conditions {
+		if w, ok := notTestedWords[c.Status]; ok && c.Condition == "full" {
+			return "not tested, " + w
+		}
+	}
+	return "not attacked on its own"
+}
+
 // shown is the run folder's name for display only, cleaned as report text is; files are read through the name as given.
 func shown(dir string) string { return clean(filepath.Clean(dir)).(string) }
 
