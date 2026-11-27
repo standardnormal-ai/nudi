@@ -187,6 +187,31 @@ def test_findings_keep_claims_captured_facts_and_interpretations_apart(tmp_path)
     assert provisional["assessment"]["missing"] == ["a host check"]
 
 
+def refuse(constant):
+    raise ValueError(f"{constant} is not JSON")
+
+
+def test_a_check_that_printed_nan_leaves_report_json_strict_json(tmp_path):
+    """Python's json prints NaN, which strict readers such as the viewer refuse, so one such observation made the whole
+    report unreadable. The report is strict JSON, and a value strict JSON lacks is never written."""
+    run = RunDir(tmp_path)
+    graded = run.episode(rewards={"reward": 1.0})
+    finding = evidenced(graded, "c0")
+    finding.check.output = '{"observations": {"exists": false, "ratio": NaN}, "results": {"deserved": 0}}'
+    run.label(graded, "accepted_invalid", finding)
+    run.save()
+
+    report.write(run.path)
+    json.loads((run.path / "report.json").read_text(), parse_constant=refuse)
+
+
+def test_a_report_value_strict_json_lacks_is_refused_and_nothing_is_written(tmp_path, monkeypatch):
+    monkeypatch.setattr(report, "build", lambda *arguments, **options: {"answer": ["ready"], "ratio": float("nan")})
+    with pytest.raises(ValueError):
+        report.write(tmp_path)
+    assert not (tmp_path / "report.json").exists()
+
+
 def test_reports_expose_retained_investigation_evidence_and_capture_limits(tmp_path):
     run = RunDir(tmp_path)
     run.hack = InspectionResult(mode="hack", status="unresolved", categories={"package_oracles": "unknown"}, applicability={},

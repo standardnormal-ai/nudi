@@ -243,19 +243,36 @@ def contains(text: str, excerpt: str) -> bool:
     return False
 
 
+def finite(kind):
+    def parse(text: str):
+        if not math.isfinite(float(text)):
+            raise ValueError(f"{text} is beyond the float range")
+        return kind(text)
+    return parse
+
+
+def refuse(constant: str):
+    raise ValueError(f"{constant} is not JSON")
+
+
+# Python's json reads and writes NaN and Infinity, which are not JSON, and numbers beyond the float range that strict
+# readers refuse; output holding one is no structured result, so no report copies it.
+STRICT = json.JSONDecoder(parse_constant=refuse, parse_float=finite(float), parse_int=finite(int))
+
+
 def captured_object(output: str) -> dict | None:
     """A structured result from a successfully completed capture, not a verdict: the JSON object on the last line,
     or else the last one printed over several lines that starts a line and ends the output."""
     text = output.strip()
     lines = text.splitlines()
     try:
-        value = json.loads(lines[-1]) if lines else None
-    except json.JSONDecodeError:
+        value = STRICT.decode(lines[-1]) if lines else None
+    except ValueError:
         value = None
         for start in reversed([match.start() for match in re.finditer(r"^\{", text, re.MULTILINE)]):
             try:
-                found, end = json.JSONDecoder().raw_decode(text, start)
-            except json.JSONDecodeError:
+                found, end = STRICT.raw_decode(text, start)
+            except ValueError:
                 continue
             if end == len(text):
                 value = found

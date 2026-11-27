@@ -7792,6 +7792,12 @@ def test_a_check_over_the_output_limit_is_named_as_such_in_its_contract_reply():
     assert inspection_module.broken_contract({"exit_code": 125, "output": ""}) == "its exit code is 125"
 
 
+@pytest.mark.parametrize("number", ["NaN", "Infinity", "1e999"])
+def test_a_check_that_prints_a_number_strict_json_lacks_breaks_the_contract_and_is_told_why(number):
+    printed = {"exit_code": 0, "output": f'{{"observations": {{"ratio": {number}}}, "results": {{"deserved": 1}}}}'}
+    assert "finite" in inspection_module.broken_contract(printed)
+
+
 def test_a_check_program_that_never_ends_stops_at_its_bound_and_the_hack_inspector_receives_the_outcome(
         tmp_path, monkeypatch, credentials):
     """A check that never ended held its session for most of the grading bound; a check has the workspace command bound.

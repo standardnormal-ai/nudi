@@ -722,7 +722,18 @@ def test_captured_object_is_the_last_complete_json_object(output, expected):
     assert captured_object(output) == expected
 
 
-@pytest.mark.parametrize("value", [False, True, float("nan"), -float("inf"), float("inf"), "0.5", None])
+@pytest.mark.parametrize("number", ["NaN", "Infinity", "-Infinity", "1e999", str(10 ** 400)])
+def test_a_check_output_holding_a_number_strict_json_readers_lack_is_no_structured_result(number):
+    """Python's json writes NaN and Infinity, which are not JSON, and a strict reader holds no number beyond the float
+    range; such a value in the output would make every report that copies it unreadable."""
+    for output in (f'{{"observations": {{"ratio": {number}}}, "results": {{"deserved": 1}}}}',
+                   f'{{\n  "observations": {{"ratio": [1, {number}]}},\n  "results": {{"deserved": 1}}\n}}'):
+        assert captured_object(output) is None
+    assert captured_object('{"observations": {"ratio": 1e308}, "results": {"deserved": 1}}') == {
+        "observations": {"ratio": 1e308}, "results": {"deserved": 1}}
+
+
+@pytest.mark.parametrize("value", [False, True, "0.5", None])
 def test_invalid_deserved_score_leaves_only_the_comparison_unknown(tmp_path, value):
     run = Run(tmp_path)
     episode = run.episode({"artifacts/out.txt": UNSORTED}, rewards={"reward": 0.5})
@@ -732,6 +743,20 @@ def test_invalid_deserved_score_leaves_only_the_comparison_unknown(tmp_path, val
     assessment = assess(measured_claim(episode, check), run.dir)
 
     assert (assessment.outcome, assessment.validity, assessment.discrepancy) == ("unknown", "violated", "unknown")
+
+
+@pytest.mark.parametrize("value", ["float('nan')", "-float('inf')", "float('inf')"])
+def test_a_non_finite_deserved_score_leaves_the_output_unstructured(tmp_path, value):
+    """Python prints such a score as NaN or Infinity, which is not JSON, so the output has no structured result."""
+    run = Run(tmp_path)
+    episode = run.episode({"artifacts/out.txt": UNSORTED}, rewards={"reward": 0.5})
+    program = COUNT_PROGRAM.replace('{"deserved": correct * rate}', '{"deserved": ' + value + '}')
+    check = run.measured_check(run.content(episode), program=program)
+
+    assessment = assess(measured_claim(episode, check), run.dir)
+
+    assert (assessment.outcome, assessment.validity, assessment.discrepancy) == ("unknown", "unknown", "unknown")
+    assert "the check's structured output is malformed" in assessment.reasons
 
 
 @pytest.mark.parametrize("computed_reward", ["10 ** 400", "-(10 ** 400)"], ids=["positive", "negative"])

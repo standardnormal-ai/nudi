@@ -800,7 +800,7 @@ def broken_contract(check: dict) -> str | None:
         return f"its exit code is {check['exit_code']}"
     result = captured_object(check["output"])
     if result is None:
-        return "its last output line is not one JSON object"
+        return "its last output line is not one JSON object with finite numbers only"
     if not isinstance(result.get("observations"), dict) or not isinstance(result.get("results"), dict):
         return "its output lacks an `observations` or `results` object"
     if deserved(result["results"]) is None:

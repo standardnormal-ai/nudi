@@ -246,7 +246,7 @@ def write(run_dir: Path, secrets=(), selected=None, stop=None, running=False) ->
     """Write `report.json` and `report.md` beside the run's records, each replacing the earlier one whole."""
     report = build(run_dir, secrets, selected, stop, running)
     paths = run_dir / "report.json", run_dir / "report.md"
-    write_private(paths[0], json.dumps(report, indent=2, sort_keys=True) + "\n")
+    write_private(paths[0], json.dumps(report, indent=2, sort_keys=True, allow_nan=False) + "\n")
     write_private(paths[1], markdown(report))
     return paths
 
