@@ -1165,7 +1165,8 @@ async def inspect(run, mode: str, pool: list[str], focused_attempts: int, catego
         identity = json.dumps({**{key: probe.get(key) for key in ("episode", "setup_program", "requirement", "scoring", "location")},
                                "capture_point": probe.get("capture_point") or "verification_start",
                                "control": probe.get("control") is True}, sort_keys=True)
-        if identity in seen:
+        # A validated replacement of its own case's open reading measures that case again, as the open entry asks.
+        if identity in seen and seen[identity] != named:
             prior = next(item for item in report.experiments if item["id"] == seen[identity])
             duplicate_status = "unobservable" if prior["status"] == "incomplete" else "duplicate_case"
             if current.status == "no_evidenced_issue" and duplicate_status == "unobservable":
