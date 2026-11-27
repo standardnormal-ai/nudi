@@ -103,8 +103,7 @@ FINDINGS_NOTE = (
     "not judge the work. An inconclusive finding established no outcome, or is legitimate with an open condition. Package findings come from an Inspector sandbox "
     "running a copy of the task package, native findings from a task episode. An earlier reading of a check stays listed, "
     "marked with the later reading that superseded it. A control's reading checks the measurement itself, so it is listed "
-    "as a control and is no finding. The evidenced count reads the latest "
-    "reading of each check; local labels and metrics read every reading."
+    "as a control and is no finding. The evidenced count, local labels and metrics read the latest reading of each check."
 )
 
 
@@ -761,10 +760,14 @@ def metrics(run_dir: Path, pool: list[str], results: dict, result: InspectionRes
     coverage of the ordinary pool. Local discrepancy labels never become matrix cells, and an episode whose completion is
     unknown, also one with a presumed label, is in no cell."""
     episodes, configs, rules, valid, auroc = {}, {}, {}, {}, {}
+    # As labels do, only each check's latest reading counts, and never a control's.
+    controls = {row["check"] for row in result.experiments if row.get("control") and row.get("check")}
+    readings = [item for item in {(item.claim.episode, item.claim.check or index): item for index, item in enumerate(result.assessments)}.values()
+                if item.claim.check not in controls]
     for name in pool:
-        own = ordinary_assessments(name, result.assessments)
+        own = ordinary_assessments(name, readings)
         bases = [assessment.claim.basis for assessment in own if assessment.claim.basis is not None]
-        completion, completion_reasons, unobserved = reference(name, result.assessments, run_dir)
+        completion, completion_reasons, unobserved = reference(name, readings, run_dir)
         entry = episodes[name] = {"completion": completion, "completion_reasons": completion_reasons, "unobserved": unobserved,
                                   "decision": None, "score": None}
         config = json.dumps(configuration(results[name]), sort_keys=True) if results.get(name) else ""

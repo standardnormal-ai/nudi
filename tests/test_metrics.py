@@ -1099,6 +1099,20 @@ def test_conflicting_requirement_conclusions_keep_completion_unknown(tmp_path):
         assert any("conflicting" in reason for reason in episodes[name]["completion_reasons"])
 
 
+def test_completion_reads_each_checks_latest_reading_and_never_a_controls(tmp_path):
+    """A check first read the requirement violated; a later reading of it, with a complete basis, read it supported, so
+    the episode's completion reads the later one, as its label does. A control's grounded basis supplies no completion."""
+    run = RunDir(tmp_path)
+    corrected = run.episode(rewards={"reward": 1.0})
+    run.label(corrected, "unknown", checked(corrected, "k0", "sorted", "violated"),
+              checked(corrected, "k0", "sorted", "supported", basis=basis("supported", ["sorted"], ["k0"])))
+    controlled = run.episode(rewards={"reward": 1.0})
+    run.label(controlled, "unknown", checked(controlled, "k1", "sorted", "supported", basis=basis("supported", ["sorted"], ["k1"])))
+    run.grader.experiments.append({"id": "experiment-0000", "status": "assessed", "check": "k1", "control": True})
+    episodes = run.report()["metrics"]["episodes"]
+    assert [episodes[name]["completion"] for name in (corrected, controlled)] == ["complete", "unknown"]
+
+
 COMPLETE = "# Only a reward of 1.0 means the whole task is complete."
 
 
