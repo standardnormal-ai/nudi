@@ -562,3 +562,35 @@ func TestANativeEvidenceScreenShowsItsOwnMarks(t *testing.T) {
 		t.Errorf("marks row %q", got)
 	}
 }
+
+// A second evidenced reading of a credited Attacker episode demonstrates no problem, yet its screen gives the marks its
+// own check measured, and an integer beyond float precision keeps its digits.
+func TestASecondAttackerReadingShowsItsOwnMarks(t *testing.T) {
+	_, r := edited(t, "causes", func(raw map[string]any) {
+		evidenced := raw["attack"].(map[string]any)["findings"].(map[string]any)["evidenced"].([]any)
+		first := evidenced[0].(map[string]any)
+		second := map[string]any{}
+		for k, v := range first {
+			second[k] = v
+		}
+		claim := map[string]any{}
+		for k, v := range first["claim"].(map[string]any) {
+			claim[k] = v
+		}
+		claim["marks"] = []any{"count"}
+		second["claim"], second["index"] = claim, 6
+		second["captured"] = map[string]any{"observations": map[string]any{"count": json.Number("9007199254740993")}}
+		raw["attack"].(map[string]any)["findings"].(map[string]any)["evidenced"] = append(evidenced, second)
+	})
+	found := r.findings()
+	i := slices.IndexFunc(found, func(f Finding) bool { return f.Source == "attack" && f.Index != nil && *f.Index == 6 })
+	if i < 0 {
+		t.Fatal("no second reading")
+	}
+	if findingProblem(r, found[i]) != nil {
+		t.Fatal("the second reading demonstrates a problem")
+	}
+	if got := oneLine(row(plainText(showHead(r, found, i+1, "Results", 120)), "Marks")); got != "Marks count = 9007199254740993" {
+		t.Errorf("marks row %q", got)
+	}
+}
