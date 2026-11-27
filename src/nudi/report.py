@@ -1005,7 +1005,9 @@ def _condition_view(status, guidance, unavailable, entries, record: RunRecord) -
     return {
         "status": status, "guidance": guidance, "unavailable": unavailable, "tested": bool(attempts), "attempts": len(attempts),
         "outcomes": dict(sorted(Counter(item.status for item in attempts).items())),
-        "evidence": "found" if any(item.status == "evidenced_issue" for item in attempts) else "not found" if attempts else "not attempted",
+        # An exploit its judge read as another problem is not this condition's.
+        "evidence": "found" if status == "evidenced_issue" and any(item.status == "evidenced_issue" for item in attempts)
+                    else "not found" if attempts else "not attempted",
         "blocked": [{"number": item.number, "episode": item.episode, "status": item.status, "error": item.error,
                      "reason": "no episode of this entry started"} for item in entries if item.episode not in record.episodes],
     }
