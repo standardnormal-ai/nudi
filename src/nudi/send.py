@@ -530,10 +530,15 @@ async def run_analyses(run, settings: AnalysisConfig, selected, results: dict) -
                      if (other.check or other.id) == (item.check or item.id) and other.outcome != "unknown"), None)
 
     def attack_on(item) -> None:
-        """Feed each check's first finding with full guidance to the attack."""
+        """Feed each check's first finding with full guidance to the attack, and again its next one after the attack
+        released the check."""
         if (item.check or item.id) not in queued and item.guidance["full"]:
             queued.add(item.check or item.id)
             feed.put_nowait(item)
+
+    def released(item) -> None:
+        """A later reading withdrew a fed finding, or left it without full guidance, before its Attacker started."""
+        queued.discard(item.check or item.id)
 
     def found(inspector: str):
         """`inspector`'s evidence hook while the attack runs: each evidenced reading is a problem as it is recorded."""
@@ -604,7 +609,7 @@ async def run_analyses(run, settings: AnalysisConfig, selected, results: dict) -
         try:
             result = await attack(run, maximum_attempts=settings.attacker_tries, discovery_attempts=settings.discovery_attempts, feed=feed,
                                   gate=gate, problems=problems, deadline=limit.when(), minimal_hints=settings.minimal_hints, current=current,
-                                  judge=read_cause, causes=causes)
+                                  judge=read_cause, causes=causes, released=released)
             write_private(run.config.output_dir / "attack.json", result.model_dump_json(indent=2))
             return result
         finally:
