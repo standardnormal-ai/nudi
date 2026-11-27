@@ -242,3 +242,15 @@ func TestLoadReadsTheFactsTheScreensTabulate(t *testing.T) {
 		t.Fatalf("attack: %+v", a)
 	}
 }
+
+// Work the grader failed that another reading of its episode finds violating a requirement is unresolved, and says why.
+func TestBlockedFindingSaysWhyItIsUnresolved(t *testing.T) {
+	index := 2
+	f := Finding{Index: &index, State: "blocked"}
+	f.Claim.Mechanism = "valid work failed"
+	f.Claim.Unresolved = []string{"an open condition"}
+	got := unresolvedFindings(&Inspection{Findings: map[string][]Finding{"inconclusive": {f}}}, "grader_inspector")
+	if len(got) != 1 || !strings.HasSuffix(got[0][0], "(grader-2)") || got[0][1] != "another reading of its episode finds a requirement violated" {
+		t.Errorf("unresolved findings: %q", got)
+	}
+}

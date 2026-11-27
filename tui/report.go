@@ -287,6 +287,7 @@ type Open struct {
 type Finding struct {
 	Index          *int      `json:"index"`
 	SupersededBy   *struct{} `json:"superseded_by"`
+	State          string    `json:"state"` // how nudi counts it: current, blocked, no_marks, superseded, replaced or control
 	ExecutionScope string    `json:"execution_scope"`
 	Category       *string   `json:"category"`
 	Experiment     string    `json:"experiment"` // the inspector's experiment that tested it

@@ -1097,7 +1097,9 @@ func unresolvedFindings(in *Inspection, source string) [][2]string {
 			continue
 		}
 		why := strings.Join(filled(f.Claim.Unresolved), "; ")
-		if why == "" && len(f.Assessment.Reasons) > 0 {
+		if f.State == "blocked" {
+			why = "another reading of its episode finds a requirement violated"
+		} else if why == "" && len(f.Assessment.Reasons) > 0 {
 			why = f.Assessment.Reasons[0]
 		}
 		what := title(f)
