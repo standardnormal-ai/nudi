@@ -767,6 +767,9 @@ async def attack(run, *, maximum_attempts: int = 2, discovery_attempts: int = 1,
                         item.guidance[level], item.conditions[level] = None, "unavailable"
                         item.unavailable[level] = LATER_UNGUIDED.format(level=level)
                 if text is None:
+                    # With no planned attempt of this step left, the step is planned again once its guidance is back.
+                    if not any(plan[place][0] == plan[position][0] for place in waiting):
+                        followed.discard(plan[position][0])
                     # No attempt of the group started and none is left: the current reading's own candidate has the reason.
                     if level == "full" and members[0].conditions["full"] == "unavailable" and not any(
                             plan[place][1][2] is members for place in waiting):
