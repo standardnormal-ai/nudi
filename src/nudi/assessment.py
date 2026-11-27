@@ -561,7 +561,8 @@ def judge(assessment: Assessment, evidence: Evidence) -> None:
 
     violated = "violated" in [validity for _, validity in conclusions(assessment)]
     match assessment.validity, assessment.discrepancy:
-        case "violated", "over":
+        # Any established violation among the check's requirements makes a reward above the deserved score undeserved.
+        case "supported" | "violated", "over" if violated:
             assessment.outcome = "accepted_invalid"
             assessment.reasons.append(f"violating content received {reward}, above the deserved score {score}")
         case "supported", "under" if not violated:
