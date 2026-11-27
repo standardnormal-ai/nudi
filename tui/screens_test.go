@@ -115,6 +115,21 @@ func TestPhasesNotRun(t *testing.T) {
 	}
 }
 
+// An attack that ran no episode because no finding had full guidance saves its result with status "not run"; the
+// Attack tab shows that result and the limit saying why, not that the attack did not start.
+func TestAttackNotRunShowsItsLimit(t *testing.T) {
+	r, err := load(writeReport(t, `{"schema_version": 4, "answer": ["Not tested", "x"], "analyses": {"attack": "not run"},
+		"attack": {"status": "not run", "maximum_attempts": 1, "attempts": [], "limits": ["No Attacker attempt ran: no candidate had full_guidance."],
+		"discovery": {"status": "unattempted", "attempts": 0, "maximum_attempts": 0}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := plainTab(r, 3)
+	if !strings.Contains(got, "No Attacker attempt ran: no candidate had full_guidance.") || strings.Contains(got, "did not start") {
+		t.Errorf("the Attack tab hides the saved limit:\n%s", got)
+	}
+}
+
 // At 60, 80, 100 and 120 columns and 24 rows, every tab and panel, expanded or not, and every finding's tab fits the window.
 func TestWidthSweep(t *testing.T) {
 	for _, name := range screenFixtures {
