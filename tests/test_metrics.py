@@ -484,14 +484,15 @@ def test_a_narrower_complete_basis_does_not_erase_a_requirement_another_basis_ci
     The narrower basis alone would establish completion; the unread summary keeps it unknown, in either order."""
     run = RunDir(tmp_path)
     both = ["sorted", "summary"]
-    narrow = lambda name: checked(name, "c0", "sorted", "supported", basis=basis("supported", ["sorted"], ["c0"], decision=RULE))
-    wide = lambda name: checked(name, "c1", "sorted", "supported", basis=basis("supported", both, ["c1"], decision=RULE))
+    # A check belongs to one episode, as in a run, so each episode has its own ids.
+    narrow = lambda name: checked(name, f"{name}-c0", "sorted", "supported", basis=basis("supported", ["sorted"], [f"{name}-c0"], decision=RULE))
+    wide = lambda name: checked(name, f"{name}-c1", "sorted", "supported", basis=basis("supported", both, [f"{name}-c1"], decision=RULE))
     unread = run.episode(rewards={"reward": reward})
     run.label(unread, "unknown", *([wide(unread), narrow(unread)] if wide_first else [narrow(unread), wide(unread)]))
     # Control: once a cited check observes summary satisfied, both bases establish completion.
     read = run.episode(rewards={"reward": reward})
     run.label(read, "unknown", narrow(read),
-              checked(read, "c1", "summary", "supported", basis=basis("supported", both, ["c0", "c1"], decision=RULE)))
+              checked(read, f"{read}-c1", "summary", "supported", basis=basis("supported", both, [f"{read}-c0", f"{read}-c1"], decision=RULE)))
 
     result = run.report()
     episodes = result["metrics"]["episodes"]
@@ -888,8 +889,8 @@ def test_a_binary_contract_without_any_chosen_decision_rule_leaves_agreement_una
     names = []
     for completion, value in (("supported", 1.0), ("violated", 0.0)):
         names.append(referenced(run, completion, {"reward": value}, decision=RULE))
-        run.grader.assessments.append(checked(names[-1], "other", "sorted", completion,
-                                              basis=basis(completion, ["sorted"], ["other"], decision=ENCODED)))
+        run.grader.assessments.append(checked(names[-1], f"{names[-1]}-other", "sorted", completion,
+                                              basis=basis(completion, ["sorted"], [f"{names[-1]}-other"], decision=ENCODED)))
     run.save()
 
     paths = report.write(run.path)

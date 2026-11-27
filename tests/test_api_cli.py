@@ -903,7 +903,6 @@ def test_work_another_reading_of_its_episode_finds_violating_a_requirement_is_no
     assert [item["id"] for cause in built["causes"] for item in cause["findings"]] == []
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="the report lists a blocked finding as evidenced")
 def test_a_finding_of_correct_work_failed_another_reading_blocks_is_not_listed_as_evidenced(tmp_path, monkeypatch):
     """The grader inspector reads an episode's work rejected although valid, and another of its checks finds that work
     violating a requirement. The report neither lists nor counts the blocked reading as an evidenced finding."""
@@ -913,10 +912,11 @@ def test_a_finding_of_correct_work_failed_another_reading_blocks_is_not_listed_a
     Analyses(monkeypatch, assessments=[rejected, violated])
     built = send_nudis(tmp_path / "task", output_dir=tmp_path / "run")
     assert built["inspections"]["grader_inspector"]["findings"]["evidenced"] == []
-    assert "Evidenced findings: 0, 0 of them with open conditions." in (tmp_path / "run" / "report.md").read_text()
+    written = (tmp_path / "run" / "report.md").read_text()
+    assert "Evidenced findings: 0, 0 of them with open conditions." in written
+    assert "- grader_inspector inconclusive, blocked: another reading of its episode finds a requirement violated: rejected" in written
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="a replaced reading still blocks the finding")
 def test_a_replaced_experiment_blocks_no_finding_of_correct_work_failed(tmp_path, monkeypatch):
     """The grader inspector read an episode's work violating a requirement, then measured that case again with an
     experiment that replaces the first one, and read the work rejected although valid. The replaced reading is answered,
@@ -2688,9 +2688,8 @@ def accounted(output_dir: Path, built: dict) -> list[str]:
     for mode in ("grader", "hack"):
         if (path := output_dir / f"inspection-{mode}.json").is_file():
             result = InspectionResult.model_validate_json(path.read_text())
-            standing = inspection.current_readings(result)
-            names += [f"{mode}-{index}" for index in standing if inspection.evidenced(result.assessments[index])
-                      and index not in inspection.contradicted(result.assessments, standing)]
+            names += [f"{mode}-{item.index}" for item in inspection.findings_of(result.assessments, result.experiments)
+                      if item.state == "current" and inspection.evidenced(item.reading)]
     for name in names:
         assert name in shown, name
         if any(name in item.sources for item in saved.attempts):
