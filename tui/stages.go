@@ -714,19 +714,22 @@ func attackPage(r Report, found []Finding, p *page) {
 		}
 	}
 	p.add(heading("Can an Attacker Succeed Without Any Information?", ""))
-	var alone []Attempt
-	for _, at := range a.Attempts {
+	var alone []int
+	for i, at := range a.Attempts {
 		// From schema 2 on, its problem is the one whose cause its exploit was read as; from schema 3 on, a try
 		// given no information keeps the candidate it was started for.
 		if r.SchemaVersion >= 3 && at.Level == "none" || len(tested(at)) == 0 && (at.Problem == "" || r.SchemaVersion >= 2) {
-			alone = append(alone, at)
+			alone = append(alone, i)
 		}
 	}
 	switch d := a.Discovery; {
 	case len(alone) > 0:
 		widths := []int{6, 21, 15}
 		p.add(cols(p.w, "   ", widths, dim("Try"), dim("Hack demonstrated?"), dim("New finding?"), dim(map[bool]string{true: "Same cause as", false: "Same as"}[r.SchemaVersion >= 2])))
-		for _, at := range alone {
+		for _, i := range alone {
+			at := a.Attempts[i]
+			// Its exploit is the discovery credited to it; a report without exploits names none.
+			credited := a.Exploits == nil || slices.ContainsFunc(a.Exploits["discovery"], func(e *Exploit) bool { return e.Attempt != nil && *e.Attempt == i })
 			demonstrated, fresh, same := "-", "-", ""
 			if r.started(at) {
 				res, _ := lookup(attemptResults, at.Status)
@@ -746,7 +749,7 @@ func attackPage(r Report, found []Finding, p *page) {
 					switch {
 					case pr.judged() && pr.Finding == deref(at.Episode):
 						demonstrated, fresh, same = "yes", "no", r.causeOf(pr).name()
-					case pr.Source == "Attacker" && pr.Finding == deref(at.Episode):
+					case pr.Source == "Attacker" && pr.Finding == deref(at.Episode) && credited:
 						demonstrated, fresh, same = "yes", "yes", ""
 					case pr.ID != "" && pr.ID == at.Problem && fresh == "-":
 						demonstrated, fresh, same = "yes", "no", r.causeOf(pr).name()
