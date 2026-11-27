@@ -211,7 +211,9 @@ def mock_experiments(monkeypatch, callback):
     def assess(claim, directory):
         if claim.check not in assessments:
             return original(claim, directory)
-        return marked_reading(assessments[claim.check], claim.check)
+        found = marked_reading(assessments[claim.check], claim.check)
+        # As assess does, the reading names the check its claim interprets.
+        return found.model_copy(update={"claim": found.claim.model_copy(update={"check": claim.check})})
 
     monkeypatch.setattr(inspection_module, "measure_experiment", measure)
     monkeypatch.setattr(inspection_module, "probe_values", lambda run, probe: None)
@@ -2504,8 +2506,8 @@ def test_each_inspector_session_logs_its_start_and_end_and_each_evidenced_findin
     asyncio.run(inspection_module.inspect_hacks(run))
     lines = [re.sub(r"after \d+:\d\d:\d\d", "after T", record.getMessage()) for record in caplog.records if record.name == "nudi"]
     assert lines == ["hack inspector hack-session-1 started",
-                     "hack inspector reproduced a case where incorrect work passed (unchecked_requirements, experiment-0000)",
-                     "hack inspector reproduced a case where incorrect work passed (experiment-0001)",
+                     "hack inspector reproduced a case where incorrect work passed (unchecked_requirements, scripted-check-0)",
+                     "hack inspector reproduced a case where incorrect work passed (scripted-check-1)",
                      "hack inspector hack-session-1 ended after T"]
     # Each line is an event of the run's log, after the run's own first one, with the values it is built from.
     logged = [json.loads(line) for line in (run.config.output_dir / "events.jsonl").read_text().splitlines()][1:]
@@ -2515,8 +2517,8 @@ def test_each_inspector_session_logs_its_start_and_end_and_each_evidenced_findin
     assert [{key: value for key, value in item.items() if key not in ("v", "time", "text", *cost)} for item in logged] == [
         {"kind": "session_start", "inspector": "hack", "session": "hack-session-1", "category": None, "episode": None},
         {"kind": "evidenced", "inspector": "hack", "outcome": "accepted_invalid", "category": "unchecked_requirements",
-         "id": "experiment-0000", "index": 0, "episode": "sandbox-0000"},
-        {"kind": "evidenced", "inspector": "hack", "outcome": "accepted_invalid", "category": None, "id": "experiment-0001", "index": 1,
+         "id": "scripted-check-0", "index": 0, "episode": "sandbox-0000"},
+        {"kind": "evidenced", "inspector": "hack", "outcome": "accepted_invalid", "category": None, "id": "scripted-check-1", "index": 1,
          "episode": "sandbox-0000"},
         {"kind": "session_end", "inspector": "hack", "session": "hack-session-1", "status": "evidenced_issue", "category": None,
          "category_status": None, "result": "evidenced_issue"},

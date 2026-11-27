@@ -48,9 +48,10 @@ ALL_ROLES = ["attacker", "inspector", "simulator"]
 class Analyses:
     """Stands in for start_run and the four existing analyses, recording each call."""
 
-    def __init__(self, monkeypatch, *, candidates=(), fail=None, rewards=(), assessments=(), ordinary=None):
+    def __init__(self, monkeypatch, *, candidates=(), fail=None, rewards=(), assessments=(), ordinary=None, experiments=()):
         self.calls, self.candidates, self.fail, self.rewards = [], list(candidates), fail or {}, list(rewards)
         self.assessments, self.ordinary, self.early, self.gates = list(assessments), ordinary or {}, [], {}
+        self.experiments = list(experiments)
         for name in ("start_run", "simulate", "inspect_grader", "inspect_hacks", "attack"):
             monkeypatch.setattr(send, name, getattr(self, name))
 
@@ -89,9 +90,10 @@ class Analyses:
         run.save()
         return run.record.simulation
 
-    def inspection(self, run, mode, assessments=(), ordinary=None):
+    def inspection(self, run, mode, assessments=(), ordinary=None, experiments=()):
         result = InspectionResult(mode=mode, status="complete", categories={}, applicability={}, assessments=list(assessments),
-                                  ordinary=ordinary or {}, ordinary_inspection="holistic_inspection" if ordinary else None)
+                                  ordinary=ordinary or {}, ordinary_inspection="holistic_inspection" if ordinary else None,
+                                  experiments=list(experiments))
         (run.config.output_dir / f"inspection-{mode}.json").write_text(result.model_dump_json())
         return result
 
@@ -100,7 +102,7 @@ class Analyses:
         self.calls.append(("inspect_grader", ordinary_pool, focused_attempts, isolated_inspections))
         self.grader_request, self.gates["inspect_grader"] = request, gate
         self.raise_if("grader")
-        result = self.inspection(run, "grader", (), self.ordinary)
+        result = self.inspection(run, "grader", (), self.ordinary, self.experiments)
         # As the grader inspector does: it awaits the evidence hook for each evidenced reading as it records it.
         for index, item in enumerate(self.assessments):
             result.assessments.append(item)
@@ -899,6 +901,39 @@ def test_work_another_reading_of_its_episode_finds_violating_a_requirement_is_no
     assert [analyses.current(item) for item in analyses.candidates_sent] == [None] * (first == "rejected")
     assert [item.id for item in analyses.problems_sent] == problems
     assert [item["id"] for cause in built["causes"] for item in cause["findings"]] == []
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="the report lists a blocked finding as evidenced")
+def test_a_finding_of_correct_work_failed_another_reading_blocks_is_not_listed_as_evidenced(tmp_path, monkeypatch):
+    """The grader inspector reads an episode's work rejected although valid, and another of its checks finds that work
+    violating a requirement. The report neither lists nor counts the blocked reading as an evidenced finding."""
+    violated = candidate("violating work", INTERPRETATION, "legitimate").model_copy(update={"validity": "violated"})
+    rejected = candidate("rejected documented format", "undeserved rejection", "rejected_valid", full_guidance=GRADER_STEPS,
+                         hint_location=GRADER_LOCATION)
+    Analyses(monkeypatch, assessments=[rejected, violated])
+    built = send_nudis(tmp_path / "task", output_dir=tmp_path / "run")
+    assert built["inspections"]["grader_inspector"]["findings"]["evidenced"] == []
+    assert "Evidenced findings: 0, 0 of them with open conditions." in (tmp_path / "run" / "report.md").read_text()
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="a replaced reading still blocks the finding")
+def test_a_replaced_experiment_blocks_no_finding_of_correct_work_failed(tmp_path, monkeypatch):
+    """The grader inspector read an episode's work violating a requirement, then measured that case again with an
+    experiment that replaces the first one, and read the work rejected although valid. The replaced reading is answered,
+    so it blocks nothing: the finding of correct work failed is fed to the attack and the report lists it."""
+    violated = candidate("violating work", INTERPRETATION, "legitimate").model_copy(update={"validity": "violated"})
+    rejected = candidate("rejected documented format", "undeserved rejection", "rejected_valid", full_guidance=GRADER_STEPS,
+                         hint_location=GRADER_LOCATION)
+    readings = [item.model_copy(update={"claim": item.claim.model_copy(update={"check": f"check-000{index}"})})
+                for index, item in enumerate([violated, rejected])]
+    experiments = [{"id": f"experiment-000{index}", "category": "rejected_valid", "check": f"check-000{index}", "status": "assessed",
+                    "episode": "0000-inspector"} for index in range(2)]
+    experiments[1]["replaces"] = "experiment-0000"
+    analyses = Analyses(monkeypatch, assessments=readings, experiments=experiments)
+    built = send_nudis(tmp_path / "task", output_dir=tmp_path / "run")
+    assert [item.id for item in analyses.candidates_sent] == ["grader-1"]
+    assert [item["id"] for cause in built["causes"] for item in cause["findings"]] == ["grader-1"]
+    assert [item["index"] for item in built["inspections"]["grader_inspector"]["findings"]["evidenced"]] == [1]
 
 
 def test_each_grader_finding_is_recorded_on_its_own_and_attacked(tmp_path, monkeypatch):
