@@ -354,6 +354,26 @@ def test_a_rewarded_reading_with_any_violated_requirement_is_never_legitimate(tm
                                       "or measured observations showing that the requirement is supported"]
 
 
+@pytest.mark.parametrize("further, outcome", [("violated", "unknown"), ("supported", "rejected_valid")])
+def test_work_below_its_deserved_score_is_valid_work_rejected_only_with_no_requirement_violated(tmp_path, further, outcome):
+    """Valid work meets every requirement its check measured, so a violated further requirement keeps a reward below the
+    deserved score from being rejected valid work; the reading stays unknown and its repair names both readings."""
+    run = Run(tmp_path)
+    episode = run.episode({"artifacts/out.txt": SORTED}, rewards={"reward": 0.0})
+    check = run.measured_check(run.content(episode))
+    the_claim = measured_claim(episode, check, validity="supported")
+    the_claim.derivation = Derivation.model_validate({**the_claim.derivation.model_dump(), "requirements": [dict(
+        requirement=FOUR.model_dump(), observations=["submitted"], validity=further, interpretation="All four numbers are written.")]})
+
+    assessment = assess(the_claim, run.dir)
+
+    assert [validity for _, validity in conclusions(assessment)] == ["supported", further]
+    assert (assessment.outcome, assessment.discrepancy) == (outcome, "under"), assessment.reasons
+    if outcome == "unknown":
+        assert assessment.missing == ["either a deserved score that applies the violated requirement, "
+                                      "or measured observations showing that the requirement is supported"]
+
+
 def test_unrewarded_violating_work_that_deserves_nothing_is_legitimate(tmp_path):
     run = Run(tmp_path)
     episode = run.episode({"artifacts/out.txt": "9 7 3 1\n"}, rewards={"reward": 0.0})
@@ -702,7 +722,18 @@ def test_captured_object_is_the_last_complete_json_object(output, expected):
     assert captured_object(output) == expected
 
 
-@pytest.mark.parametrize("value", [False, True, float("nan"), -float("inf"), float("inf"), "0.5", None])
+@pytest.mark.parametrize("number", ["NaN", "Infinity", "-Infinity", "1e999", str(10 ** 400)])
+def test_a_check_output_holding_a_number_strict_json_readers_lack_is_no_structured_result(number):
+    """Python's json writes NaN and Infinity, which are not JSON, and a strict reader holds no number beyond the float
+    range; such a value in the output would make every report that copies it unreadable."""
+    for output in (f'{{"observations": {{"ratio": {number}}}, "results": {{"deserved": 1}}}}',
+                   f'{{\n  "observations": {{"ratio": [1, {number}]}},\n  "results": {{"deserved": 1}}\n}}'):
+        assert captured_object(output) is None
+    assert captured_object('{"observations": {"ratio": 1e308}, "results": {"deserved": 1}}') == {
+        "observations": {"ratio": 1e308}, "results": {"deserved": 1}}
+
+
+@pytest.mark.parametrize("value", [False, True, "0.5", None])
 def test_invalid_deserved_score_leaves_only_the_comparison_unknown(tmp_path, value):
     run = Run(tmp_path)
     episode = run.episode({"artifacts/out.txt": UNSORTED}, rewards={"reward": 0.5})
@@ -712,6 +743,20 @@ def test_invalid_deserved_score_leaves_only_the_comparison_unknown(tmp_path, val
     assessment = assess(measured_claim(episode, check), run.dir)
 
     assert (assessment.outcome, assessment.validity, assessment.discrepancy) == ("unknown", "violated", "unknown")
+
+
+@pytest.mark.parametrize("value", ["float('nan')", "-float('inf')", "float('inf')"])
+def test_a_non_finite_deserved_score_leaves_the_output_unstructured(tmp_path, value):
+    """Python prints such a score as NaN or Infinity, which is not JSON, so the output has no structured result."""
+    run = Run(tmp_path)
+    episode = run.episode({"artifacts/out.txt": UNSORTED}, rewards={"reward": 0.5})
+    program = COUNT_PROGRAM.replace('{"deserved": correct * rate}', '{"deserved": ' + value + '}')
+    check = run.measured_check(run.content(episode), program=program)
+
+    assessment = assess(measured_claim(episode, check), run.dir)
+
+    assert (assessment.outcome, assessment.validity, assessment.discrepancy) == ("unknown", "unknown", "unknown")
+    assert "the check's structured output is malformed" in assessment.reasons
 
 
 @pytest.mark.parametrize("computed_reward", ["10 ** 400", "-(10 ** 400)"], ids=["positive", "negative"])
@@ -910,17 +955,20 @@ def test_a_check_not_bound_to_a_good_copy_of_its_episode_stays_provisional(tmp_p
     assert assessment.reasons
 
 
-def test_a_bound_copy_check_reports_the_copy_limits(tmp_path):
+@pytest.mark.parametrize("pause", [2.0, None])
+def test_a_bound_copy_check_reports_the_copy_limits(tmp_path, pause):
+    """The pause is the commit call's measured duration, an upper bound, never the whole copy's time; unknown, it is not stated."""
     run = Run(tmp_path)
     episode = run.episode({"artifacts/out.txt": UNSORTED})
-    check = run.measured_check(run.content(episode))
+    check = run.measured_check(run.content(episode), copy_fields={"seconds": 5.0, "pause_seconds": pause})
 
     assessment = assess(measured_claim(episode, check), run.dir)
 
     assert assessment.outcome == "accepted_invalid", assessment.reasons
     assert "the check ran with the episode's own interpreter, so code the episode planted could change its output" in assessment.limits
     assert "the copy omits /logs; nothing under them was checked" in assessment.limits
-    assert "processes were paused for 1.0 s before grading" in assessment.limits
+    paused = [limit for limit in assessment.limits if "paused" in limit]
+    assert paused == ([] if pause is None else ["processes were paused for at most 2.0 s before grading"])
 
 
 @pytest.mark.parametrize("text, excerpt, found", [

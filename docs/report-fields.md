@@ -1,6 +1,6 @@
 # report.json and summary.json fields
 
-These are the fields a script or coding agent reads. Both files hold more, and [Usage](usage.md#reports) explains them. Keys not listed here can change without notice.
+These are the fields a script or coding agent reads. Both files hold more, and [Usage](usage.md#reports) explains them. Keys not listed here can change without notice. `report.json` is strict JSON, with no NaN or infinity.
 
 ## report.json
 
