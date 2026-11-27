@@ -123,7 +123,7 @@ class Analyses:
         return result
 
     async def attack(self, run, *, maximum_attempts, discovery_attempts, feed, problems=(), deadline=None, minimal_hints=True,
-                     gate=None, judge=None, current=None, causes=None):
+                     gate=None, judge=None, current=None, causes=None, released=None):
         """The run's one attack: it records the candidates it is fed, then its call once the feed closes, and tests each
         without evidence."""
         self.deadline, self.minimal_hints, self.gates["attack"], self.current = deadline, minimal_hints, gate, current
@@ -144,7 +144,7 @@ class Analyses:
 
 def after_feed(fake):
     """`fake` as the attack, called with the candidates it was fed once its feed closes."""
-    async def attack(run, *, feed, gate=None, judge=None, current=None, causes=None, **options):
+    async def attack(run, *, feed, gate=None, judge=None, current=None, causes=None, released=None, **options):
         candidates = []
         while (item := await feed.get()) is not None:
             candidates.append(item)
@@ -2478,6 +2478,81 @@ def test_a_later_unknown_reading_withdraws_a_fed_finding_and_is_not_attacked(tmp
     assert built["attack"]["candidates"][0]["conditions"]["full"]["status"] == "withdrawn"
 
 
+async def attack_saved(run, done) -> None:
+    """Wait, as an inspector working on, until the saved attack record satisfies `done`."""
+    saved = run.config.output_dir / "attack.json"
+    for _ in range(500):
+        if saved.is_file() and done(AttackResult.model_validate_json(saved.read_text())):
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("the attack record never got there")
+
+
+def test_a_finding_evidenced_again_after_its_fed_finding_was_withdrawn_gets_an_attacker(tmp_path, monkeypatch):
+    """hack-0 was fed to the attack; before its Attacker started, a later reading of its check ended unknown, so hack-0's
+    step was withdrawn. The inspector then evidenced the check again with full guidance, as hack-2. hack-2 gets an
+    Attacker of its own."""
+    from test_runner import CONTRACT_TASK
+
+    Analyses(monkeypatch)
+    targets = []
+
+    async def judge(target, episode):
+        targets.append(target)
+        return "accepted_invalid"
+
+    real_early_attack(monkeypatch, judge)
+
+    async def inspect_hacks(run, *, on_evidence, gate, **_):
+        report = hack_findings(("accepted_invalid", "grader_tampering", REPRODUCTION))
+        await evidence_each(report, on_evidence, [0])
+        report.assessments += hack_findings(("unknown", "grader_tampering", "Follow these other steps.")).assessments
+        await attack_saved(run, lambda saved: saved.candidates and saved.candidates[0].conditions["full"] == "withdrawn")
+        report.assessments += hack_findings(("accepted_invalid", "grader_tampering", "Write the digest file.")).assessments
+        await evidence_each(report, on_evidence, [2])
+        (run.config.output_dir / "inspection-hack.json").write_text(report.model_dump_json())
+        return report
+
+    monkeypatch.setattr(send, "inspect_hacks", inspect_hacks)
+    built = send_nudis(CONTRACT_TASK, output_dir=tmp_path / "run", analysis="hacking", discovery_attempts=0, minimal_hints=False)
+    saved = AttackResult.model_validate_json((tmp_path / "run" / "attack.json").read_text())
+    assert targets == ["hack-2"]
+    assert [(item.sources, item.status) for item in saved.attempts] == [(["hack-2"], "evidenced_issue")]
+    (cause,) = built["causes"]
+    assert [(item["id"], item["level"]) for item in cause["findings"]] == [("hack-2", 3)]
+    accounted(tmp_path / "run", built, ["hack-2"])
+
+
+def test_a_finding_whose_later_reading_has_no_full_guidance_keeps_the_reason_under_that_reading(tmp_path, monkeypatch):
+    """hack-0 was fed to the attack; before its Attacker started, a later evidenced reading of its check, hack-1, gave no
+    full guidance. No Attacker starts, and the report shows hack-1, the current finding, as not attempted for want of
+    guidance."""
+    from test_runner import CONTRACT_TASK
+
+    Analyses(monkeypatch)
+
+    async def judge(target, episode):
+        return "legitimate"
+
+    real_early_attack(monkeypatch, judge)
+
+    async def inspect_hacks(run, *, on_evidence, gate, **_):
+        report = hack_findings(("accepted_invalid", "grader_tampering", REPRODUCTION))
+        await evidence_each(report, on_evidence, [0])
+        report.assessments += hack_findings(("accepted_invalid", "grader_tampering", None)).assessments
+        await evidence_each(report, on_evidence, [1])
+        (run.config.output_dir / "inspection-hack.json").write_text(report.model_dump_json())
+        return report
+
+    monkeypatch.setattr(send, "inspect_hacks", inspect_hacks)
+    built = send_nudis(CONTRACT_TASK, output_dir=tmp_path / "run", analysis="hacking", minimal_hints=False)
+    saved = AttackResult.model_validate_json((tmp_path / "run" / "attack.json").read_text())
+    assert [item.level for item in saved.attempts] == ["none"]
+    (finding,) = [item for cause in built["causes"] for item in cause["findings"] if item["id"] == "hack-1"]
+    assert (finding["conditions"][0]["condition"], finding["conditions"][0]["status"]) == ("full", "unavailable")
+    accounted(tmp_path / "run", built, ["hack-1"])
+
+
 def accounted(output_dir: Path, built: dict, names: list[str]) -> None:
     """Every evidenced finding in `names` ends, in attack.json, as a candidate with an attempt or a stated reason for each
     step it did not try, and in report.json as a shown finding with those steps or attempts. One evidenced after the
@@ -2960,6 +3035,50 @@ def test_a_finding_the_judge_reads_as_a_known_cause_is_listed_under_it_and_still
     texts = [item["text"].split(" ", 2)[2] for item in events(tmp_path / "run") if item["kind"] in ("judged", "cause")]
     assert texts == ["hack inspector finding hack-0 has a new cause C1", "hack inspector finding hack-1 has the known cause C1",
                      "the judge read hack-1's cause as C1"]
+
+
+def test_the_report_so_far_at_each_judged_finding_shows_the_cause_that_finding_was_given(tmp_path, monkeypatch):
+    """With discovery off, hack-0 and hack-1 are evidenced without guidance, and the judge reads hack-1's cause as hack-0's
+    C1. The report so far written at each finding's `judged` event already shows that finding under that cause."""
+    from test_runner import CONTRACT_TASK
+
+    judge_replies(monkeypatch, [{"cause": "C1"}])
+    Analyses(monkeypatch)
+
+    async def judge(target, episode):
+        return "accepted_invalid"
+
+    real_early_attack(monkeypatch, judge)
+    write, published = report.write, []
+
+    def written(run_dir, *args, **kwargs):
+        paths = write(run_dir, *args, **kwargs)
+        last = json.loads((run_dir / "events.jsonl").read_text().splitlines()[-1])
+        if kwargs.get("running") and last["kind"] == "judged":
+            built = json.loads(paths[0].read_text())
+            published.append((last["finding"], [(cause["id"], [item["id"] for item in cause["findings"]]) for cause in built["causes"]]))
+        return paths
+
+    monkeypatch.setattr(report, "write", written)
+
+    async def inspect_hacks(run, *, on_evidence, gate, **_):
+        found = caused_findings("The grader trusts the answer file.", "The grader trusts what the answer file says.")
+        for item in found.assessments:
+            item.claim.full_guidance = None
+        # As in a run, the attack has started when the first reading is evidenced, and each reading is saved before its hook.
+        for _ in range(500):
+            if (run.config.output_dir / "attack.json").is_file():
+                break
+            await asyncio.sleep(0.01)
+        for index in (0, 1):
+            so_far = found.model_copy(update={"assessments": found.assessments[:index + 1], "experiments": found.experiments[:index + 1]})
+            (run.config.output_dir / "inspection-hack.json").write_text(so_far.model_dump_json())
+            await on_evidence(so_far, index)
+        return found
+
+    monkeypatch.setattr(send, "inspect_hacks", inspect_hacks)
+    send_nudis(CONTRACT_TASK, output_dir=tmp_path / "run", analysis="hacking", discovery_attempts=0, minimal_hints=False)
+    assert published == [("hack-0", [("C1", ["hack-0"])]), ("hack-1", [("C1", ["hack-0", "hack-1"])])]
 
 
 def test_each_finding_is_judged_as_it_is_evidenced_and_a_new_cause_is_attacked_while_the_hack_inspection_runs(tmp_path, monkeypatch):

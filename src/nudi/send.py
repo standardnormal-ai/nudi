@@ -241,10 +241,12 @@ def made(problems: list[Problem], inspector: str, finding: str, cause: str, case
 
 
 def attributed(problems: list[Problem], attempt, assessment: Assessment, case: dict) -> str:
-    """The problem of a no-hint exploit: the known problem whose id its reading's `cause` names, else a new Attacker
-    problem whose cause is that sentence, or its mechanism without one. Either is the attack inspector's reading."""
+    """The problem of a no-hint exploit: the known problem whose id its reading's `cause` names, which then holds its
+    case too, else a new Attacker problem whose cause is that sentence, or its mechanism without one. Either is the
+    attack inspector's reading."""
     cause = (assessment.claim.cause or "").strip()
-    if any(item.id == cause for item in problems):
+    if known := next((item for item in problems if item.id == cause), None):
+        known.cases.append(finding_view(attempt.episode, assessment, case))
         return cause
     return made(problems, "attack", attempt.episode, cause or assessment.claim.mechanism, finding_view(attempt.episode, assessment, case)).id
 
@@ -446,10 +448,14 @@ async def run_analyses(run, settings: AnalysisConfig, selected, results: dict) -
     stops the others. Until the final report, each confirmation writes the report so far, with status `running`."""
 
     def publish():
-        """The report so far, from the records saved so far and this run's record; one that cannot be built is a
-        warning, and the run goes on."""
+        """The report so far, from the records saved so far and this run's record, with the problems and causes judged
+        so far, which the running attack saves only as it goes; one that cannot be built is a warning, and the run goes on."""
         try:
             run.save()
+            saved = settings.output_dir / "attack.json"
+            if problems and "attack" not in results and saved.is_file():
+                write_private(saved, AttackResult.model_validate_json(saved.read_text()).model_copy(
+                    update={"problems": problems, "causes": causes}).model_dump_json(indent=2))
             report.write(settings.output_dir, run.keys.values(), selected, running=True)
         except Exception as error:
             run.warn(f"the report so far could not be written: {type(error).__name__}: {redacted(run, str(error))}")
@@ -509,11 +515,14 @@ async def run_analyses(run, settings: AnalysisConfig, selected, results: dict) -
                     same.problems.append(problem.id)
                 else:
                     opened(problem, bool(sentence))
+                # The events publish the report so far, so the problem holds its finding first.
+                problem.findings.append(item.id)
                 judged(inspector, problem, same)
                 if same:
                     event(run, "cause", f"the judge read {item.id}'s cause as {same.id}",
                           finding=item.id, problem=problem.id, cause=same.id)
-        problem.findings.append(item.id)
+            else:
+                problem.findings.append(item.id)
         if problem.evidence != "evidenced":  # Also an earlier run's problem it did not reproduce.
             problem.evidence = "evidenced"
             event(run, "reproduced", f"{SOURCES[inspector][1]} evidenced {item.id}", problem=problem.id, result="evidenced")
@@ -530,10 +539,15 @@ async def run_analyses(run, settings: AnalysisConfig, selected, results: dict) -
                      if (other.check or other.id) == (item.check or item.id) and other.outcome != "unknown"), None)
 
     def attack_on(item) -> None:
-        """Feed each check's first finding with full guidance to the attack."""
+        """Feed each check's first finding with full guidance to the attack, and again its next one after the attack
+        released the check."""
         if (item.check or item.id) not in queued and item.guidance["full"]:
             queued.add(item.check or item.id)
             feed.put_nowait(item)
+
+    def released(item) -> None:
+        """A later reading withdrew a fed finding, or left it without full guidance, before its Attacker started."""
+        queued.discard(item.check or item.id)
 
     def found(inspector: str):
         """`inspector`'s evidence hook while the attack runs: each evidenced reading is a problem as it is recorded."""
@@ -604,7 +618,7 @@ async def run_analyses(run, settings: AnalysisConfig, selected, results: dict) -
         try:
             result = await attack(run, maximum_attempts=settings.attacker_tries, discovery_attempts=settings.discovery_attempts, feed=feed,
                                   gate=gate, problems=problems, deadline=limit.when(), minimal_hints=settings.minimal_hints, current=current,
-                                  judge=read_cause, causes=causes)
+                                  judge=read_cause, causes=causes, released=released)
             write_private(run.config.output_dir / "attack.json", result.model_dump_json(indent=2))
             return result
         finally:
