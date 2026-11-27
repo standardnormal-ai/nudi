@@ -1,7 +1,11 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -67,5 +71,71 @@ func TestBuiltReport(t *testing.T) {
 	if why := "not tested, no guidance for an Attacker"; !strings.Contains(out, "◆ attacker   "+why) || !strings.Contains(open, why) ||
 		!strings.Contains(open, "3 findings, 1 not attacked") || strings.Contains(out+open, "on its own") {
 		t.Errorf("hack-2's reason:\n%s\n%s", out, open)
+	}
+}
+
+// The plain report of testdata/built shows as many causes, evidenced findings, Attacker attempts and exploits as its
+// report.json holds, read here without the viewer's own types.
+func TestBuiltReportCounts(t *testing.T) {
+	body, err := os.ReadFile(filepath.Join("testdata", "built", "report.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	type found struct {
+		Evidenced []struct {
+			SupersededBy any `json:"superseded_by"`
+		}
+	}
+	var raw struct {
+		Causes      []json.RawMessage
+		Inspections map[string]struct{ Findings found }
+		Attack      struct {
+			Findings found
+			Attempts []json.RawMessage
+			Exploits map[string][]json.RawMessage
+		}
+	}
+	if err := json.Unmarshal(body, &raw); err != nil {
+		t.Fatal(err)
+	}
+	held := []found{raw.Attack.Findings}
+	for _, in := range raw.Inspections {
+		held = append(held, in.Findings)
+	}
+	findings, exploits := 0, 0
+	for _, h := range held {
+		for _, f := range h.Evidenced {
+			if f.SupersededBy == nil {
+				findings++
+			}
+		}
+	}
+	for _, items := range raw.Attack.Exploits {
+		exploits += len(items)
+	}
+	want := [4]int{len(raw.Causes), findings, len(raw.Attack.Attempts), exploits}
+
+	// Each plain section is its unindented heading and the lines below it.
+	_, out, _ := run("testdata/built")
+	sections, name := map[string][]string{}, ""
+	for _, line := range strings.Split(out, "\n") {
+		if line != "" && !strings.HasPrefix(line, " ") {
+			name = line
+		} else {
+			sections[name] = append(sections[name], line)
+		}
+	}
+	count := func(section, pattern string) (n int) {
+		for _, line := range sections[section] {
+			if regexp.MustCompile(pattern).MatchString(line) {
+				n++
+			}
+		}
+		return n
+	}
+	got := [4]int{count("CAUSES", `^  Cause \d+  `), count("EVIDENCE", `^  \d+ +\S`), count("ATTACK ATTEMPTS", `^  Try \d+ `),
+		count("ATTACK ATTEMPTS", `^  Try \d+ .* demonstrated `)}
+	if got != want || want[1] == 0 || want[2] == 0 {
+		t.Errorf("plain report shows causes, findings, attempts, exploits %v; report.json holds %v:\n%s", got, want, out)
 	}
 }
