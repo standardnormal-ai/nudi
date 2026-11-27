@@ -335,6 +335,7 @@ type Attack struct {
 	Attempts        []Attempt             `json:"attempts"`
 	Findings        map[string][]Finding  `json:"findings"`
 	Exploits        map[string][]*Exploit `json:"exploits"` // by kind; absent from pooled attack records
+	Limits          []string              `json:"limits"`
 	Discovery       *struct {
 		Status          string `json:"status"`
 		Attempts        int    `json:"attempts"`
@@ -405,6 +406,8 @@ type Condition struct {
 	Status    string `json:"status"`
 	// From schema 3 on, the attempts the grader paid nothing, which nudi did not inspect.
 	Unrewarded int `json:"unrewarded"`
+	// The attempts that did not start, failed to run or to be judged, or ended without a reading; not in Attempts.
+	NotAssessed []Attempt `json:"not_assessed"`
 }
 
 // why is the problem's `exploited_with`, or in older reports its `help_needed`.
@@ -591,7 +594,7 @@ func shortRefs(r *Report) {
 
 // reproducedValidWork restores what an Attacker finding of work the grader failed reproduced. From 0.5.0 such a finding
 // is no exploit, so the report lists no exploit entry for it; as in the Markdown report, it reproduced the candidate of
-// the try whose episode it was found in.
+// the try whose episode it was found in, when that candidate is correct work and no exploit entry credits the try.
 func reproducedValidWork(r *Report) {
 	a := r.Attack
 	if a == nil || a.Exploits == nil {
@@ -605,10 +608,29 @@ func reproducedValidWork(r *Report) {
 			continue
 		}
 		i := slices.IndexFunc(a.Attempts, func(at Attempt) bool { return deref(at.Episode) == f.Claim.Episode && at.Status == "evidenced_issue" })
-		if i >= 0 {
+		if i >= 0 && validWork(a, a.Attempts[i]) && !slices.ContainsFunc(slices.Concat(slices.Collect(maps.Values(a.Exploits))...), func(e *Exploit) bool {
+			return e != nil && e.Attempt != nil && *e.Attempt == i
+		}) {
 			a.Exploits["reproduction"] = append(a.Exploits["reproduction"], &Exploit{Assessment: f.Index, Candidate: a.Attempts[i].Candidate, Sources: a.Attempts[i].Sources, Attempt: &i})
 		}
 	}
+}
+
+// validWork says whether the try's candidate is correct work the grader failed.
+func validWork(a *Attack, at Attempt) bool {
+	return slices.ContainsFunc(a.Candidates, func(c Candidate) bool { return at.Candidate != nil && c.ID == *at.Candidate && c.ValidWork })
+}
+
+// creditedTo says whether an exploit entry credits attack finding f to the try of episode.
+func (r Report) creditedTo(f Finding, episode string) bool {
+	a := r.Attack
+	if f.Source != "attack" || f.Index == nil || a == nil {
+		return false
+	}
+	return slices.ContainsFunc(slices.Concat(slices.Collect(maps.Values(a.Exploits))...), func(e *Exploit) bool {
+		return e != nil && e.Assessment != nil && *e.Assessment == *f.Index && e.Attempt != nil && *e.Attempt >= 0 &&
+			*e.Attempt < len(a.Attempts) && deref(a.Attempts[*e.Attempt].Episode) == episode
+	})
 }
 
 // groupCauses gives every report one model: causes holding findings, best level first. Schema 4 writes them. In

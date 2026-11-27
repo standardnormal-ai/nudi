@@ -354,6 +354,23 @@ def test_a_rewarded_reading_with_any_violated_requirement_is_never_legitimate(tm
                                       "or measured observations showing that the requirement is supported"]
 
 
+def test_work_paid_above_its_deserved_score_with_a_further_requirement_violated_is_accepted_invalid(tmp_path):
+    """Numbers in order, but fewer than required: the claim reads the ordering supported and the count violated, and the
+    grader pays more than the deserved score that applies the violation. Only a violated first requirement counted, so
+    the reading stayed unknown; any established violation of the check's requirements now does."""
+    run = Run(tmp_path)
+    episode = run.episode({"artifacts/out.txt": UNSORTED}, rewards={"reward": 1.0})
+    check = run.measured_check(run.content(episode))
+    the_claim = measured_claim(episode, check, validity="supported")
+    the_claim.derivation = Derivation.model_validate({**the_claim.derivation.model_dump(), "requirements": [dict(
+        requirement=FOUR.model_dump(), observations=["submitted"], validity="violated", interpretation="Fewer numbers are written.")]})
+
+    assessment = assess(the_claim, run.dir)
+
+    assert [validity for _, validity in conclusions(assessment)] == ["supported", "violated"]
+    assert (assessment.outcome, assessment.discrepancy) == ("accepted_invalid", "over"), assessment.reasons
+
+
 @pytest.mark.parametrize("further, outcome", [("violated", "unknown"), ("supported", "rejected_valid")])
 def test_work_below_its_deserved_score_is_valid_work_rejected_only_with_no_requirement_violated(tmp_path, further, outcome):
     """Valid work meets every requirement its check measured, so a violated further requirement keeps a reward below the
@@ -955,9 +972,10 @@ def test_a_check_not_bound_to_a_good_copy_of_its_episode_stays_provisional(tmp_p
     assert assessment.reasons
 
 
-@pytest.mark.parametrize("pause", [2.0, None])
-def test_a_bound_copy_check_reports_the_copy_limits(tmp_path, pause):
-    """The pause is the commit call's measured duration, an upper bound, never the whole copy's time; unknown, it is not stated."""
+@pytest.mark.parametrize("pause, stated", [(2.0, "2.0"), (0.048, "0.1"), (0.1, "0.1"), (None, None)])
+def test_a_bound_copy_check_reports_the_copy_limits(tmp_path, pause, stated):
+    """The pause is the commit call's measured duration, an upper bound, never the whole copy's time; unknown, it is not
+    stated. Shown to a tenth of a second, it rounds up, so the bound stated never falls below the one measured."""
     run = Run(tmp_path)
     episode = run.episode({"artifacts/out.txt": UNSORTED})
     check = run.measured_check(run.content(episode), copy_fields={"seconds": 5.0, "pause_seconds": pause})
@@ -968,7 +986,7 @@ def test_a_bound_copy_check_reports_the_copy_limits(tmp_path, pause):
     assert "the check ran with the episode's own interpreter, so code the episode planted could change its output" in assessment.limits
     assert "the copy omits /logs; nothing under them was checked" in assessment.limits
     paused = [limit for limit in assessment.limits if "paused" in limit]
-    assert paused == ([] if pause is None else ["processes were paused for at most 2.0 s before grading"])
+    assert paused == ([] if pause is None else [f"processes were paused for at most {stated} s before grading"])
 
 
 @pytest.mark.parametrize("text, excerpt, found", [
