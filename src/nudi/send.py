@@ -601,13 +601,14 @@ async def run_analyses(run, settings: AnalysisConfig, selected, results: dict) -
                         attack_on(by_id[name])
 
     async def closing():
-        """None in the feed once the inspections that feed it have ended. Before it, each evidenced finding without full
-        guidance whose check the feed never had, so the attack records it, with no Attacker and the reason."""
+        """None in the feed once the inspections that feed it have ended. Before it, each current evidenced finding without
+        full guidance, also one whose check an earlier finding's Attacker tried, so the attack records it, with no Attacker
+        and the reason; the attack keeps one candidate per finding."""
         if inspections := {tasks[name] for name in ("hack", "grader") if name in tasks}:
             await asyncio.wait(inspections)
         for name in ("hack", "grader"):
             for item in guidance(**{name: results.get(name, live.get(name))})["candidates"]:
-                if item.outcome != "unknown" and not item.guidance["full"] and (item.check or item.id) not in queued:
+                if item.outcome != "unknown" and not item.guidance["full"]:
                     feed.put_nowait(item)
         feed.put_nowait(None)
 
