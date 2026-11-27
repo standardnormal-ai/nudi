@@ -544,3 +544,21 @@ func TestANoHintTryWithoutADiscoveryExploitDemonstratedNoHack(t *testing.T) {
 		t.Errorf("no-hint try 17: %q", got)
 	}
 }
+
+// A hinted try's native evidence screen gives the marks its own check measured, not those of the package finding whose
+// help it had.
+func TestANativeEvidenceScreenShowsItsOwnMarks(t *testing.T) {
+	_, r := edited(t, "causes", func(raw map[string]any) {
+		f := raw["attack"].(map[string]any)["findings"].(map[string]any)["evidenced"].([]any)[0].(map[string]any)
+		f["claim"].(map[string]any)["marks"] = []any{"planted"}
+		f["captured"].(map[string]any)["observations"] = map[string]any{"planted": true}
+	})
+	found := r.findings()
+	i := slices.IndexFunc(found, func(f Finding) bool { return ref(f) == "0007-attacker" })
+	if i < 0 {
+		t.Fatal("no 0007-attacker evidence")
+	}
+	if got := oneLine(row(plainText(showHead(r, found, i+1, "Results", 120)), "Marks")); got != "Marks planted = true" {
+		t.Errorf("marks row %q", got)
+	}
+}

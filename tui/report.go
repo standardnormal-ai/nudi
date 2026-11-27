@@ -294,10 +294,12 @@ type Finding struct {
 		Episode    string   `json:"episode"`
 		Unresolved []string `json:"unresolved"`
 		Limits     []string `json:"limits"`
+		Marks      []string `json:"marks"`
 	} `json:"claim"`
 	Captured struct {
-		NativeReward *float64 `json:"native_reward"`
-		CopiedReward *float64 `json:"copied_grader_reward"`
+		NativeReward *float64       `json:"native_reward"`
+		CopiedReward *float64       `json:"copied_grader_reward"`
+		Observations map[string]any `json:"observations"`
 		Check        *struct {
 			ID          string `json:"id"`
 			Requirement *struct {
