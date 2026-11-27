@@ -2893,7 +2893,7 @@ def test_unguided_hack_finding_is_reminded_once_and_its_guided_reading_is_the_ca
 
 
 def test_guidance_reminder_names_the_experiment_when_its_check_was_named(tmp_path, monkeypatch, credentials, unit_sandboxes):
-    """Once assessed, a receipt is found by its experiment id only, so the reminder names that id, not the check id the call used."""
+    """The reminder names the experiment id, not the check id the call used; either id corrects that experiment."""
     from nudi import send
 
     no_native_actor(monkeypatch)
@@ -2920,10 +2920,10 @@ def test_guidance_reminder_names_the_experiment_when_its_check_was_named(tmp_pat
     run = new_run(tmp_path, monkeypatch, credentials)
     result = asyncio.run(inspection_module.inspect_hacks(run, categories=["package_oracles"]))
     assert "call interpret_experiment on experiment-0000 again" in replies[0]["guidance_reminder"]
-    assert replies[1]["status"] == "invalid_experiment", "the check id no longer names the assessed receipt"
-    assert list(replies[2]) == ["investigation_result"]
+    assert list(replies[1]) == list(replies[2]) == ["investigation_result"], "the check id still names the assessed receipt"
+    assert result.experiments[0]["assessment"] == 2
     (candidate,) = send.guidance(result)["candidates"]
-    assert candidate.id == "hack-1" and candidate.guidance["full"] == guided["full_guidance"]
+    assert candidate.id == "hack-2" and candidate.guidance["full"] == guided["full_guidance"]
 
 
 def test_a_later_reading_of_an_evidenced_check_is_a_revision_event(tmp_path, monkeypatch, credentials, unit_sandboxes):
@@ -3006,6 +3006,52 @@ def test_a_control_neither_blocks_the_same_case_measured_for_real_nor_announces_
     assert "guidance_reminder" not in replies[1] and "guidance_reminder" in replies[3]
     events = [json.loads(line) for line in (run.config.output_dir / "events.jsonl").read_text().splitlines()]
     assert [item["index"] for item in events if item["kind"] == "evidenced"] == heard == [measured["assessment"]]
+
+
+@pytest.mark.parametrize("mode", ["grader", "hack"])
+def test_a_finding_corrected_by_its_check_id_corrects_its_own_experiment(tmp_path, monkeypatch, credentials, unit_sandboxes, mode):
+    """The interpret tool takes a check id for an experiment. Once assessed, an ordinary review's check named by its id was
+    read again in a row of its own, so its experiment kept the withdrawn finding and its grader category stayed closed,
+    skipping later probes; a package check named so was refused. Both now correct the experiment that ran the check."""
+    no_native_actor(monkeypatch)
+    run = new_run(tmp_path, monkeypatch, credentials)
+    pool = ordinary_pool(run, 1) if mode == "grader" else []
+    scope = "native" if mode == "grader" else "package"
+
+    async def investigate(run, probe, session):
+        episode = probe.get("episode") or "sandbox-0000"
+        # A retained check record of the measured episode, as a real measurement leaves.
+        run.record.checks.append(Check(id=f"check-{len(run.record.checks):04d}", content=Content(episode=episode, path="state", sha256="0" * 64),
+                                       ids={}, requirement=Observation(episode=None, path="instruction.md", excerpt="scripted"),
+                                       command=["scripted"], exit_code=0, output=SCRIPTED_OUTPUT))
+        return Assessment(claim=Claim(mechanism="finding", episode=episode), execution_scope=scope, outcome="accepted_invalid")
+
+    mock_experiments(monkeypatch, investigate)
+    monkeypatch.setattr(inspection_module, "assess", lambda claim, directory: marked_reading(Assessment(
+        claim=claim, execution_scope=scope, outcome="legitimate" if claim.mechanism == "no finding" else "accepted_invalid"), claim.check))
+    finding = {"mechanism": "finding", "interpretation": "The grader rewards any format."}
+    category = "accepted_invalid" if mode == "grader" else "package_oracles"
+    probe = review_probe(pool[0]) if mode == "grader" else {"category": category, "case": "finding", "setup_program": "true"}
+    replies = []
+
+    async def behave(name, tools, schema):
+        if name in ("grader-broad", "hack-session-1"):
+            receipt = await tools["run_experiment"].ainvoke({"probe": probe})
+            await tools["interpret_experiment"].ainvoke({"experiment": receipt["id"], "claim": finding})
+            replies.append(await tools["interpret_experiment"].ainvoke({"experiment": receipt["check"]["id"],
+                                                                        "claim": {**finding, "mechanism": "no finding"}}))
+            replies.append(await tools["run_experiment"].ainvoke({"probe": {"category": category, "case": "later", "setup_program": "later"}}))
+        return schema()
+
+    episode_tools(monkeypatch, behave)
+    if mode == "grader":
+        result = asyncio.run(inspection_module.inspect_grader(run, pool, categories=["accepted_invalid"], focused_attempts=0))
+    else:
+        result = asyncio.run(inspection_module.inspect_hacks(run, categories=["package_oracles"]))
+    corrected, later = replies
+    assert corrected["investigation_result"]["outcome"] == "legitimate", corrected
+    assert result.experiments[0]["assessment"] == 1 and result.assessments[1].outcome == "legitimate"
+    assert later.get("status") != "skipped" and result.categories[category] != "evidenced_issue", later
 
 
 @pytest.mark.parametrize("mode", ["grader", "hack"])
