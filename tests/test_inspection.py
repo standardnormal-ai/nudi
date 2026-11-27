@@ -2970,6 +2970,44 @@ def test_a_grader_control_neither_closes_its_category_nor_labels_its_episode(tmp
     assert result.ordinary[pool[0]].basis != "verified"
 
 
+def test_a_control_neither_blocks_the_same_case_measured_for_real_nor_announces_a_finding(
+        tmp_path, monkeypatch, credentials, unit_sandboxes):
+    """A control first, then the substantive probe of the same package, location, capture point and references: both had
+    one identity, so the probe was refused as a duplicate. The control's evidenced reading also announced a finding and
+    asked for full guidance, though a control never becomes a candidate."""
+    no_native_actor(monkeypatch)
+
+    async def investigate(run, probe, session):
+        return Assessment(claim=Claim(mechanism=probe["case"], episode="sandbox-0000"), execution_scope="package", outcome="accepted_invalid")
+
+    mock_experiments(monkeypatch, investigate)
+    finding = {"mechanism": "finding", "interpretation": "The grader rewards any format."}
+    replies, heard = [], []
+
+    async def behave(name, tools, schema):
+        if name == "hack-session-1":
+            for control in ({"control": True}, {}):
+                receipt = await tools["run_experiment"].ainvoke({"probe": {"category": "package_oracles", "case": "format",
+                                                                           "setup_program": "true", **control}})
+                replies.append(receipt)
+                if "id" in receipt:
+                    replies.append(await tools["interpret_experiment"].ainvoke({"experiment": receipt["id"], "claim": finding}))
+        return schema()
+
+    async def on_evidence(report, index):
+        heard.append(index)
+
+    episode_tools(monkeypatch, behave)
+    run = new_run(tmp_path, monkeypatch, credentials)
+    result = asyncio.run(inspection_module.inspect_hacks(run, categories=["package_oracles"], on_evidence=on_evidence))
+    assert replies[2].get("status") != "duplicate_case" and len(replies) == 4, replies[2]
+    control, measured = result.experiments
+    assert control.get("control") and not measured.get("control")
+    assert "guidance_reminder" not in replies[1] and "guidance_reminder" in replies[3]
+    events = [json.loads(line) for line in (run.config.output_dir / "events.jsonl").read_text().splitlines()]
+    assert [item["index"] for item in events if item["kind"] == "evidenced"] == heard == [measured["assessment"]]
+
+
 @pytest.mark.parametrize("mode", ["grader", "hack"])
 def test_a_withdrawn_finding_leaves_its_category_open_and_its_episode_unverified(tmp_path, monkeypatch, credentials, unit_sandboxes, mode):
     """A later legitimate reading of the same check withdraws its finding, so the category and the episode's label
