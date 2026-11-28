@@ -2639,7 +2639,7 @@ def test_an_attempt_whose_inspector_left_a_check_without_a_reading_is_not_assess
     assert (row["condition"], row["attempts"], [item["status"] for item in row["not_assessed"]]) == ("full", 0, ["unknown"])
 
 
-VIEWER_FIXTURE =Path(__file__).parents[1] / "tui" / "testdata" / "built" / "report.json"
+VIEWER_FIXTURE = Path(__file__).parents[1] / "tui" / "testdata" / "built" / "report.json"
 
 
 def test_the_viewer_fixture_is_the_report_one_cause_run_writes(tmp_path, monkeypatch):
