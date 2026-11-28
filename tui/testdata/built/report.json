@@ -197,7 +197,7 @@
           "assessment": 0,
           "attempt": 0,
           "candidate": "hack-1",
-          "cause": null,
+          "cause": "C1",
           "rationale": null,
           "relation": null,
           "sources": [
@@ -208,7 +208,7 @@
           "assessment": 1,
           "attempt": 1,
           "candidate": "hack-3",
-          "cause": null,
+          "cause": "C1",
           "rationale": null,
           "relation": null,
           "sources": [

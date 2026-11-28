@@ -2588,7 +2588,14 @@ def test_a_hint_only_finding_a_reinterpretation_and_findings_of_one_cause_togeth
     assert accounted(tmp_path / "run", built) == ["hack-1", "hack-2", "hack-3"]
 
 
-VIEWER_FIXTURE = Path(__file__).parents[1] / "tui" / "testdata" / "built" / "report.json"
+def test_an_exploit_with_full_steps_names_the_cause_its_attempt_names(tmp_path, monkeypatch):
+    """In one_cause_run, both full-steps Attackers exploit findings judged into C1; report.json gives each exploit that cause."""
+    built, _ = one_cause_run(tmp_path, monkeypatch)
+    attempts = built["attack"]["attempts"]
+    assert [(item["cause"], attempts[item["attempt"]]["cause"]) for item in built["attack"]["exploits"]["reproduction"]] == [("C1", "C1")] * 2
+
+
+VIEWER_FIXTURE =Path(__file__).parents[1] / "tui" / "testdata" / "built" / "report.json"
 
 
 def test_the_viewer_fixture_is_the_report_one_cause_run_writes(tmp_path, monkeypatch):

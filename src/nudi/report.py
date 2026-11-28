@@ -1078,7 +1078,8 @@ def _separated_attack(result: AttackResult, record: RunRecord, warnings: list[st
             exploits[finding.kind].append({
                 "candidate": finding.candidate, "sources": finding.sources, "attempt": finding.attempt,
                 "assessment": finding.assessment, "relation": finding.relation, "rationale": finding.rationale,
-                "problem": finding.problem,
+                # A reproduction exploits its attempt's problem.
+                "problem": finding.problem or result.attempts[finding.attempt].problem if finding.kind == "reproduction" else finding.problem,
             })
     # An Attacker problem of this run that no problem shows was made from an exploit its attempt's help now counts: no lead.
     ids = {item["problem"] for item in shown}
