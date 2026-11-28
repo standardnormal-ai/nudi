@@ -232,10 +232,11 @@ class SameCause(BaseModel):
 
 
 def made(problems: list[Problem], inspector: str, finding: str, cause: str, case: dict) -> Problem:
-    """A new problem of `inspector`'s evidenced finding, whose cause is its finding's cause sentence."""
+    """A new problem of `inspector`'s evidenced finding, whose cause is its finding's cause sentence. Its number follows
+    the highest of its prefix, as a rerun keeps only some of the earlier run's problems."""
     prefix, source = SOURCES[inspector]
-    problem = Problem(id=f"{prefix}{sum(item.id.startswith(prefix) for item in problems) + 1}", source=source, cause=cause,
-                      members=[finding], cases=[case])
+    number = max((int(item.id[1:]) for item in problems if item.id.startswith(prefix)), default=0) + 1
+    problem = Problem(id=f"{prefix}{number}", source=source, cause=cause, members=[finding], cases=[case])
     problems.append(problem)
     return problem
 
