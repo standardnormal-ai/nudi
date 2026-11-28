@@ -557,3 +557,14 @@ func TestASecondAttackerReadingShowsItsOwnMarks(t *testing.T) {
 		t.Errorf("marks row %q", got)
 	}
 }
+
+// An Attacker reading without marks of a try nudi left unclear is no demonstration of it; a marked one is.
+func TestAnUnmarkedAttackerReadingOfAnUnclearTryIsNotDemonstrated(t *testing.T) {
+	at := Attempt{Result: "unclear"}
+	if got := tryAnswer(at, Problem{Source: "Attacker"}); got != "?" {
+		t.Errorf("unmarked: %q", got)
+	}
+	if got := tryAnswer(at, Problem{Source: "Attacker", Level: 3}); got != "yes" {
+		t.Errorf("marked: %q", got)
+	}
+}
