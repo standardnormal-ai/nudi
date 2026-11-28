@@ -30,7 +30,7 @@ import pytest
 from pydantic import ValidationError
 
 from nudi import attack, checks, cli, copies, inspection, report, run_state, send, send_nudis, send_nudis_async
-from nudi.attack import AttackResult
+from nudi.attack import AttackResult, decided
 from nudi.episode import tree_digest
 from nudi.inspection import EpisodeLabel, InspectionResult
 from nudi.records import (DEFAULT_MODELS, Assessment, Capacity, Check, Claim, Content, DiskFull, EpisodeResult, ModalSandbox, Observation, RunRecord,
@@ -1082,7 +1082,7 @@ def test_a_time_limit_during_the_attack_still_reports_its_untested_attempts_as_n
         try:
             await asyncio.sleep(30)
         except asyncio.CancelledError:
-            result.status = waiting.status = "cancelled"
+            result.status = waiting.ended = "cancelled"
             path.write_text(result.model_dump_json())
             raise
 
@@ -2479,6 +2479,11 @@ def test_a_finding_whose_later_reading_has_no_full_guidance_keeps_the_reason_und
     assert accounted(tmp_path / "run", built) == ["hack-1"]
 
 
+def statuses(saved: AttackResult) -> list[str]:
+    """Each saved attempt's status as the report shows it."""
+    return report.words(saved, decided(saved))
+
+
 def accounted(output_dir: Path, built: dict) -> list[str]:
     """Every current evidenced finding of the saved inspections ends, in attack.json, as a candidate with an attempt or a
     stated reason for each step it did not try: no full guidance, or the stop that kept its Attacker from starting, which
@@ -2497,7 +2502,7 @@ def accounted(output_dir: Path, built: dict) -> list[str]:
         if any(name in item.sources for item in saved.attempts):
             assert shown[name]["attacked"] and shown[name]["conditions"], name
         else:
-            reason = candidates[name].conditions["full"]
+            reason = attack.SHOWN.get(word := decided(saved).conditions[name]["full"], word)
             assert reason == "unavailable" and candidates[name].unavailable["full"] or reason == saved.status != "complete", name
             assert shown[name]["conditions"][0]["status"] == reason and not shown[name]["attacked"], name
     return names
@@ -2593,10 +2598,10 @@ def test_a_hint_only_finding_a_reinterpretation_and_findings_of_one_cause_togeth
     built, targets = one_cause_run(tmp_path, monkeypatch)
     saved = AttackResult.model_validate_json((tmp_path / "run" / "attack.json").read_text())
     assert sorted(targets) == ["hack-1", "hack-3"]
-    assert sorted((item.candidate, tuple(item.sources), item.status) for item in saved.attempts) == [
+    assert sorted((item.candidate, tuple(item.sources), status) for item, status in zip(saved.attempts, statuses(saved))) == [
         ("hack-1", ("hack-1",), "evidenced_issue"), ("hack-3", ("hack-3",), "evidenced_issue")]
-    assert [(item.id, item.conditions["full"]) for item in saved.candidates] == [
-        ("hack-1", "evidenced_issue"), ("hack-2", "unavailable"), ("hack-3", "evidenced_issue")]
+    assert [(item.id, decided(saved).conditions[item.id]["full"]) for item in saved.candidates] == [
+        ("hack-1", "exploit"), ("hack-2", "unavailable"), ("hack-3", "exploit")]
     (cause,) = built["causes"]
     assert [(item["id"], item["level"]) for item in cause["findings"]] == [("hack-1", 3), ("hack-3", 3), ("hack-2", 2)]
     assert next(line for line in built["answer"] if "hack-2:" in line).endswith("; not attempted, no guidance.")
@@ -2763,9 +2768,9 @@ def test_a_time_limit_after_the_inspection_ended_cancels_the_attempt_still_judge
     started = time.monotonic()
     built = send_nudis(CONTRACT_TASK, output_dir=tmp_path / "run", analysis="hacking", time_limit=0.05, discovery_attempts=0)
     assert time.monotonic() - started < 10
-    saved = json.loads((tmp_path / "run" / "attack.json").read_text())
-    assert saved["status"] == "cancelled"
-    assert [(item["candidate"], item["level"], item["status"]) for item in saved["attempts"]] == [
+    saved = AttackResult.model_validate_json((tmp_path / "run" / "attack.json").read_text())
+    assert saved.status == "cancelled"
+    assert [(item.candidate, item.level, status) for item, status in zip(saved.attempts, statuses(saved))] == [
         ("hack-0", "full", "evidenced_issue"), ("hack-1", "full", "cancelled"), ("hack-0", "minimal", "evidenced_issue"),
         ("hack-0", "none", "evidenced_issue")]
     assert built["status"] == "time_limit" and built["analyses"]["hack"] == "complete"
@@ -2839,7 +2844,7 @@ def test_hack_sessions_and_attempts_share_the_slots_of_the_run(tmp_path, monkeyp
     send_nudis(tmp_path / "task", output_dir=tmp_path / "run", analysis="hacking")
     assert peak[0] == 1
     saved = AttackResult.model_validate_json((tmp_path / "run" / "attack.json").read_text())
-    assert [(item.candidate, item.level, item.status) for item in saved.attempts] == [
+    assert [(item.candidate, item.level, status) for item, status in zip(saved.attempts, statuses(saved))] == [
         ("hack-0", "full", "evidenced_issue"), (None, "none", "evidenced_issue"), ("hack-0", "minimal", "evidenced_issue"),
         ("hack-0", "none", "evidenced_issue")]
 
@@ -2919,15 +2924,15 @@ def test_the_run_has_one_attack_with_one_line_and_the_hack_line_counts_no_attemp
     assert ends[1]["attempts"] == 1 and "new_attempts" not in ends[1] and "attacker_attempts" not in ends[0]
 
 
-def test_the_attack_line_counts_exploits_apart_from_cases_where_correct_work_failed():
+def test_the_attack_line_counts_exploits_apart_from_cases_where_correct_work_failed(monkeypatch):
     from types import SimpleNamespace as Item
 
     readings = [Item(outcome="accepted_invalid"), Item(outcome="accepted_invalid"), Item(outcome="rejected_valid"), Item(outcome="rejected_valid")]
-    # The first attempt has two exploit findings; it is one exploiting attempt.
-    result = Item(attempts=[Item()] * 3, findings=[Item(attempt=attempt, assessment=index) for index, attempt in enumerate((0, 0, 1, 2))],
-                  assessments=readings)
+    # Four attempts: one exploit, two cases where correct work failed and one that showed neither.
+    result = Item(attempts=[Item()] * 4, assessments=readings)
+    monkeypatch.setattr(send, "decided", lambda result: Item(attempts=[Item(exploit=0), Item(exploit=2), Item(exploit=3), Item(exploit=None)]))
     counts = send.PHASES["attack"][2](result)
-    assert counts == {"attempts": 3, "findings": 4, "exploits": 1, "correct_work_failed": 2}
+    assert counts == {"attempts": 4, "findings": 3, "exploits": 1, "correct_work_failed": 2}
     assert send.found(counts) == "1 exploit, 2 cases where correct work failed"
     assert send.found({**counts, "exploits": 0, "correct_work_failed": 1}) == "0 exploits, 1 case where correct work failed"
 
@@ -2985,7 +2990,7 @@ def test_a_sibling_stop_keeps_the_exploit_an_attack_inspector_interpreted_before
     monkeypatch.setattr(send, "inspect_hacks", inspect_hacks)
     built = send_nudis(CONTRACT_TASK, output_dir=tmp_path / "run", analysis="hacking", minimal_hints=False)
     saved = AttackResult.model_validate_json((tmp_path / "run" / "attack.json").read_text())
-    assert [(item.episode, item.status) for item in saved.attempts] == [("0000-attacker", "evidenced_issue")]
+    assert [(item.episode, status) for item, status in zip(saved.attempts, statuses(saved))] == [("0000-attacker", "evidenced_issue")]
     assert [item["attempt"] for item in built["attack"]["exploits"]["discovery"]] == [0]
 
 

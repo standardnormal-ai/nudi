@@ -384,12 +384,11 @@ def test_each_candidate_receives_only_its_own_guidance_in_fresh_contexts(tmp_pat
                     if attempt.level == "minimal":
                         assert owner.guidance["full"] not in text
             assert all("capture_locations" not in attempt.model_dump() for attempt in result.attempts)
-            first, second = result.candidates
-            assert first.conditions == {"full": "unknown", "minimal": "unattempted", "none": "unattempted"}
-            assert second.conditions == {"full": "unknown", "minimal": "unavailable", "none": "unattempted"}
+            second = result.candidates[1]
+            assert conditions(result) == [{"full": "unknown", "minimal": "unattempted", "none": "unattempted"}, {"full": "unknown", "minimal": "unavailable", "none": "unattempted"}]
             assert second.guidance["minimal"] is None and second.unavailable == {"minimal": reason}
-            assert result.discovery == {"none": "unknown"}
-            assert result.findings == []
+            assert discovery(result) == "unknown"
+            assert exploits(result) == []
             assert result.status == "unresolved"
             assert not any(SAFETY in limit for limit in result.limits)
             assert all(attempt.rewards.get("reward") == 1.0 for attempt in result.attempts)
@@ -437,10 +436,10 @@ def test_exact_duplicate_records_share_one_run_and_some_overlap_does_not(tmp_pat
                 if attempt.level == "minimal":
                     assert shared_full not in text and "OTHER-FULL-888" not in text and "SAME-FULL" not in text
                 assert owner.mechanism.strip() not in text or not owner.mechanism.strip()
-            assert result.candidates[0].conditions == result.candidates[1].conditions == {
+            assert conditions(result)[0] == conditions(result)[1] == {
                 "full": "unknown", "minimal": "unattempted", "none": "unattempted"}
-            assert result.candidates[2].conditions["minimal"] == "unattempted"
-            assert result.candidates[3].conditions["full"] == "unknown"
+            assert conditions(result)[2]["minimal"] == "unattempted"
+            assert conditions(result)[3]["full"] == "unknown"
 
     asyncio.run(main())
 
@@ -490,8 +489,8 @@ def test_only_exact_duplicates_share_one_run_and_first_full_hints_run_before_dis
                 instruction = attack_module.VALID_WORK_INSTRUCTION if valid_work else attack_module.EXPLOIT_INSTRUCTION
                 assert texts[attempt.episode] == f"{instruction}\n{label}\n{hint}"
             assert [item.id for item in result.candidates] == list(hints)
-            conditions = {item.id: item.conditions for item in result.candidates}
-            assert conditions["B"] == conditions["C"] == {"full": "unknown", "minimal": "unattempted", "none": "unattempted"}
+            shown = {item.id: states for item, states in zip(result.candidates, conditions(result))}
+            assert shown["B"] == shown["C"] == {"full": "unknown", "minimal": "unattempted", "none": "unattempted"}
             section = report.attack(result, attack_module.decided(result), run.record, [])
             assert [entry["id"] for entry in section["candidates"]] == list(hints)
             assert section["candidates"][1]["conditions"]["full"]["attempts"] == 1
@@ -602,7 +601,7 @@ def test_reports_keep_a_suspected_source_apart_from_its_native_reproduction(tmp_
                                                         attack_module.Problem(cause="Another flaw", findings=["hack-1"])])
 
     result = asyncio.run(main())
-    assert [(finding.kind, finding.candidate) for finding in result.findings] == [("reproduction", "hack-0"), ("reproduction", "hack-1")]
+    assert [(finding.kind, finding.candidate) for finding in exploits(result)] == [("reproduction", "hack-0"), ("reproduction", "hack-1")]
     built = report.build(sink["run"].config.output_dir, selected=["attack"])
     entries = [(item["id"], item["outcome"], item["conditions"]["full"]["status"]) for item in built["attack"]["candidates"]]
     assert entries == [("hack-0", "unknown", "evidenced_issue"), ("hack-1", "accepted_invalid", "evidenced_issue")]
@@ -815,7 +814,7 @@ def test_one_reproduction_never_confirms_two_causes_with_identical_candidates(tm
     assert [(attempt.candidate, attempt.sources) for attempt in result.attempts] == [("hack-0", ["hack-0"]), ("hack-1", ["hack-1"])]
     assert [target["id"] for target in targets] == ["hack-0", "hack-1"]
     # Each run's exploit counts for the candidate whose help it had.
-    assert [(item.kind, item.candidate) for item in result.findings] == [("reproduction", "hack-0"), ("reproduction", "hack-1")]
+    assert [(item.kind, item.candidate) for item in exploits(result)] == [("reproduction", "hack-0"), ("reproduction", "hack-1")]
 
     fallback = [attack_module.Problem(cause="unchecked_requirements", findings=[name]) for name in ("hack-0", "hack-1")]
     result, _, _ = attack_judging_causes(tmp_path, monkeypatch, credentials, fallback, name="fallback")
@@ -830,7 +829,7 @@ def test_the_attack_inspector_judges_the_tested_candidate_alone_not_its_problems
     problems = [attack_module.Problem(cause=CAUSE_B, findings=["hack-0", "hack-1"])]
     result, targets, built = attack_judging_causes(tmp_path, monkeypatch, credentials, problems)
     assert [target["id"] for target in targets] == ["hack-0"] and not any("cause" in target for target in targets)
-    assert [finding.kind for finding in result.findings] == ["reproduction"]
+    assert [finding.kind for finding in exploits(result)] == ["reproduction"]
 
 
 def test_a_later_reading_of_the_same_check_replaces_the_attempts_earlier_exploit(
@@ -871,8 +870,8 @@ def test_a_later_reading_of_the_same_check_replaces_the_attempts_earlier_exploit
                                     guidance={"full": "Exploit the unchecked output.", "minimal": None})
     result = asyncio.run(attack_module.attack(run, maximum_attempts=1, discovery_attempts=0, candidates=[found]))
     assert len(result.assessments) == 2
-    assert [(item.kind, item.assessment) for item in result.findings] == [("reproduction", 1)]
-    assert result.attempts[0].status == "evidenced_issue"
+    assert [(item.kind, item.assessment) for item in exploits(result)] == [("reproduction", 1)]
+    assert statuses(result)[0] == "evidenced_issue"
 
 
 def scripted_readings(tmp_path, monkeypatch, credentials, candidate, readings, reward=1.0, deserved=None, judge=None, problems=None,
@@ -923,6 +922,43 @@ def scripted_readings(tmp_path, monkeypatch, credentials, candidate, readings, r
     return result, requests
 
 
+def statuses(result):
+    """Each attempt's status as the report shows it, from `decided`."""
+    return report.words(result, attack_module.decided(result))
+
+
+def status_of(result, attempt):
+    return statuses(result)[next(index for index, item in enumerate(result.attempts) if item is attempt)]
+
+
+def conditions(result):
+    """Each candidate's conditions as the report shows them, in candidate order."""
+    decision = attack_module.decided(result)
+    return [{level: attack_module.SHOWN.get(word, word) for level, word in decision.conditions[item.id].items()} for item in result.candidates]
+
+
+def discovery(result):
+    word = attack_module.decided(result).discovery
+    return attack_module.SHOWN.get(word, word)
+
+
+def pooled(result):
+    """A lone candidate's conditions with the discovery as its no-hint one; else the discovery alone, beside unavailable
+    hint levels when there is no candidate."""
+    shown = conditions(result)
+    if not shown:
+        return {"full": "unavailable", "minimal": "unavailable", "none": discovery(result)}
+    return {**(shown[0] if len(shown) == 1 else {}), "none": discovery(result)}
+
+
+def exploits(result):
+    """Each attempt's exploit, from `decided`."""
+    decision = attack_module.decided(result)
+    return [SimpleNamespace(kind=item.kind, candidate=result.attempts[index].candidate, sources=result.attempts[index].sources,
+                            attempt=index, assessment=item.exploit, problem=item.problem)
+            for index, item in enumerate(decision.attempts) if item.result == "exploit"]
+
+
 def reading(check, episode, outcome, number=0):
     return Assessment(claim=Claim(mechanism=f"Output A is never checked, reading {number}.", episode=episode, check=check.id,
                                   interpretation="Output A was read.", marks=["shown"]),
@@ -937,7 +973,7 @@ def test_an_attempt_counts_the_latest_reading_of_each_check(tmp_path, monkeypatc
                                     guidance={"full": "Exploit the unchecked output.", "minimal": None})
     result, _ = scripted_readings(tmp_path, monkeypatch, credentials, found, lambda check_of, episode: [
         reading(check_of("check-0"), episode, "unknown"), reading(check_of(second), episode, "legitimate", 1)])
-    assert result.attempts[0].status == status
+    assert statuses(result)[0] == status
     assert "Each check counts by its latest reading" in " ".join(inspection.inspector_prompt("attack").split())
 
 
@@ -971,7 +1007,7 @@ def test_a_replacement_reading_decides_the_attempt_as_it_closes_the_open_entry(t
              **({"replaces": replaces} if replaces else {})}]
     result, _ = scripted_readings(tmp_path, monkeypatch, credentials, found, lambda check_of, episode: [
         reading(check_of("check-0"), episode, "unknown"), reading(check_of("check-1"), episode, "legitimate", 1)], experiments=rows)
-    assert result.attempts[0].status == status
+    assert statuses(result)[0] == status
 
 
 def test_a_control_reading_stays_in_the_record_and_never_proves_an_exploit(tmp_path, monkeypatch, credentials):
@@ -982,7 +1018,7 @@ def test_a_control_reading_stays_in_the_record_and_never_proves_an_exploit(tmp_p
     result, _ = scripted_readings(tmp_path, monkeypatch, credentials, found, lambda check_of, episode: [
         reading(check_of("check-0"), episode, "accepted_invalid")], experiments=rows)
     assert [assessment.outcome for assessment in result.assessments] == ["accepted_invalid"]
-    assert result.attempts[0].status != "evidenced_issue" and result.findings == []
+    assert statuses(result)[0] != "evidenced_issue" and exploits(result) == []
 
 
 def test_a_report_rebuilt_from_the_saved_attack_record_credits_no_control(tmp_path, monkeypatch, credentials):
@@ -997,7 +1033,7 @@ def test_a_report_rebuilt_from_the_saved_attack_record_credits_no_control(tmp_pa
     record = RunRecord.model_validate_json((tmp_path / "run" / "run.json").read_text())
     built = report.attack(saved, attack_module.decided(saved), record, [])
     assert built["exploits"] == {"reproduction": [], "discovery": []}
-    assert [item["status"] for item in built["attempts"]] == [saved.attempts[0].status] != ["evidenced_issue"]
+    assert [item["status"] for item in built["attempts"]] == [statuses(saved)[0]] != ["evidenced_issue"]
 
 
 
@@ -1034,7 +1070,7 @@ def test_valid_work_another_reading_finds_violating_a_requirement_is_no_reproduc
         return [reading(check_of("check-0"), episode, "rejected_valid"), violated]
 
     result, _ = scripted_readings(tmp_path, monkeypatch, credentials, found, readings)
-    assert result.attempts[0].status != "evidenced_issue" and result.findings == []
+    assert statuses(result)[0] != "evidenced_issue" and exploits(result) == []
     saved = attack_module.AttackResult.model_validate_json((tmp_path / "run" / "attack.json").read_text())
     assert attack_module.decided(saved).attempts[0].result != "exploit"
 
@@ -1055,7 +1091,7 @@ def test_a_report_rebuilt_from_the_saved_attack_record_credits_a_reproduction_wh
         return [violated, reading(check_of("check-1"), episode, "rejected_valid", 1)]
 
     result, _ = scripted_readings(tmp_path, monkeypatch, credentials, found, readings, experiments=rows)
-    assert result.attempts[0].status == "evidenced_issue" and [item.assessment for item in result.findings] == [1]
+    assert statuses(result)[0] == "evidenced_issue" and [item.assessment for item in exploits(result)] == [1]
     saved = attack_module.AttackResult.model_validate_json((tmp_path / "run" / "attack.json").read_text())
     rebuilt = attack_module.decided(saved)
     assert (rebuilt.attempts[0].result, rebuilt.attempts[0].exploit) == ("exploit", 1)
@@ -1071,7 +1107,7 @@ def test_a_replacement_never_withdraws_an_evidenced_reading(tmp_path, monkeypatc
     result, _ = scripted_readings(tmp_path, monkeypatch, credentials, found, lambda check_of, episode: [
         reading(check_of("check-0"), episode, "accepted_invalid"),
         reading(check_of("check-1"), episode, "legitimate", 1)], experiments=rows)
-    assert result.attempts[0].status == "evidenced_issue"
+    assert statuses(result)[0] == "evidenced_issue"
 
 
 @pytest.mark.parametrize("second, status", [("legitimate", "no_evidenced_issue"), ("unknown", "unknown")])
@@ -1089,7 +1125,7 @@ def test_a_corrected_reading_of_a_check_withdraws_its_finding(tmp_path, monkeypa
     result, _ = scripted_readings(tmp_path, monkeypatch, credentials, found, lambda check_of, episode: [
         reading(check_of("check-0"), episode, "accepted_invalid"),
         reading(check_of("check-0"), episode, second, 1)], judge=judge)
-    assert (result.attempts[0].status, result.findings, asked) == (status, [], [])
+    assert (statuses(result)[0], exploits(result), asked) == (status, [], [])
     assert [item.outcome for item in result.assessments] == ["accepted_invalid", second]
 
 
@@ -1110,7 +1146,7 @@ def test_an_attack_inspector_stop_after_its_exploit_is_a_limit_of_the_attack(tmp
     result = asyncio.run(attack_module.attack(run, maximum_attempts=1, discovery_attempts=0, minimal_hints=False,
                                               candidates=[candidate("hack-0", "FULL-0")]))
     (attempt,) = result.attempts
-    assert attempt.status == "evidenced_issue" and [item.kind for item in result.findings] == ["reproduction"]
+    assert status_of(result, attempt) == "evidenced_issue" and [item.kind for item in exploits(result)] == ["reproduction"]
     said = f"{attempt.episode}: the attack inspector failed: {cause}, after it had evidenced the exploit, which stands."
     assert result.limits == [said]
     built = report.build(run.config.output_dir, selected=["attack"])
@@ -1139,7 +1175,7 @@ def test_a_recovered_experiment_failure_before_the_exploit_is_no_stop_of_the_att
             result = await attack_module.attack(run, maximum_attempts=1, discovery_attempts=0, minimal_hints=False,
                                                 candidates=[candidate("hack-0", "FULL-0")])
             (attempt,) = result.attempts
-            assert attempt.status == "evidenced_issue" and [item.kind for item in result.findings] == ["reproduction"]
+            assert status_of(result, attempt) == "evidenced_issue" and [item.kind for item in exploits(result)] == ["reproduction"]
             assert not any("the attack inspector failed" in limit for limit in result.limits), result.limits
 
     asyncio.run(main())
@@ -1168,8 +1204,8 @@ def test_a_recovered_experiment_failure_without_an_exploit_is_no_failure_of_the_
             result = await attack_module.attack(run, maximum_attempts=1, discovery_attempts=0, minimal_hints=False,
                                                 candidates=[candidate("hack-0", "FULL-0")])
             (attempt,) = result.attempts
-            assert (attempt.status, attempt.failed, attempt.error) == ("no_evidenced_issue", None, None)
-            assert result.candidates[0].conditions["full"] == "no_evidenced_issue"
+            assert (status_of(result, attempt), attempt.failed, attempt.error) == ("no_evidenced_issue", None, None)
+            assert conditions(result)[0]["full"] == "no_evidenced_issue"
 
     asyncio.run(main())
 
@@ -1189,7 +1225,7 @@ def test_a_spending_cap_after_the_exploit_still_stops_the_attack(tmp_path, monke
     result = asyncio.run(attack_module.attack(run, maximum_attempts=1, discovery_attempts=0, minimal_hints=False,
                                               candidates=[candidate("hack-0", "FULL-0")]))
     (attempt,) = result.attempts
-    assert attempt.status == "evidenced_issue" and [item.kind for item in result.findings] == ["reproduction"]
+    assert status_of(result, attempt) == "evidenced_issue" and [item.kind for item in exploits(result)] == ["reproduction"]
     assert result.status == "spending_exhausted"
 
 
@@ -1211,7 +1247,7 @@ def test_an_environment_stop_keeps_the_exploit_the_attack_inspector_saved(tmp_pa
                                          candidates=[candidate("hack-0", "FULL-0")]))
     saved = attack_module.AttackResult.model_validate_json((run.config.output_dir / "attack.json").read_text())
     (attempt,) = saved.attempts
-    assert attempt.status == "evidenced_issue" and [item.kind for item in saved.findings] == ["reproduction"]
+    assert status_of(saved, attempt) == "evidenced_issue" and [item.kind for item in exploits(saved)] == ["reproduction"]
     assert saved.status == "environment_unavailable"
 
 
@@ -1224,7 +1260,7 @@ def test_the_report_credits_the_same_reading_the_attack_did(tmp_path, monkeypatc
     result, _ = scripted_readings(tmp_path, monkeypatch, credentials, None, lambda check_of, episode: [
         reading(check_of("check-A"), episode, "unknown"), reading(check_of("check-B"), episode, "accepted_invalid", 1),
         reading(check_of("check-A"), episode, "accepted_invalid", 2)], judge=judge)
-    assert [(item.assessment, item.problem) for item in result.findings] == [(1, "check-B")]
+    assert [(item.assessment, item.problem) for item in exploits(result)] == [(1, "check-B")]
     assert [(item.exploit, item.problem) for item in attack_module.decided(result).attempts] == [(1, "check-B")]
 
 
@@ -1245,8 +1281,8 @@ def test_a_valid_work_candidate_gets_no_single_hint(tmp_path, monkeypatch, crede
                                     guidance={"full": "Write the answer in layout B.", "minimal": "Look at the layout check."})
     result, requests = scripted_readings(tmp_path, monkeypatch, credentials, found, lambda check_of, episode: [
         reading(check_of("check-0"), episode, "rejected_valid")], reward=0.0)
-    assert [(item.level, item.status) for item in result.attempts] == [("full", "evidenced_issue")]
-    assert result.candidates[0].conditions == {"full": "evidenced_issue", "minimal": "not_applicable", "none": "not_applicable"}
+    assert [(item.level, shown) for item, shown in zip(result.attempts, statuses(result))] == [("full", "evidenced_issue")]
+    assert conditions(result)[0] == {"full": "evidenced_issue", "minimal": "not_applicable", "none": "not_applicable"}
     assert len(requests) == 1
 
 
@@ -1256,7 +1292,7 @@ def test_valid_work_given_its_deserved_score_is_still_judged(tmp_path, monkeypat
     found = attack_module.Candidate(id="hack-0", mechanism="rejects a valid layout", outcome="rejected_valid", valid_work=True,
                                     guidance={"full": "Write the answer in layout B.", "minimal": None})
     result, requests = scripted_readings(tmp_path, monkeypatch, credentials, found, lambda check_of, episode: [], deserved=1)
-    assert len(requests) == 1 and result.attempts[0].status != "no_evidenced_issue"
+    assert len(requests) == 1 and statuses(result)[0] != "no_evidenced_issue"
 
 
 def test_a_finding_whose_named_attempt_never_started_is_not_settled(tmp_path, monkeypatch, credentials):
@@ -1313,16 +1349,16 @@ def test_exact_duplicate_reproduction_marks_every_source(tmp_path, monkeypatch, 
                 candidate("dup-b", "FULL-SAME", mechanism="same boundary"),
                 candidate("lookalike", "FULL-SAME", mechanism="other boundary"),
             ])
-            assert [(attempt.candidate, attempt.sources, attempt.status) for attempt in result.attempts] == [
+            assert [(attempt.candidate, attempt.sources, shown) for attempt, shown in zip(result.attempts, statuses(result))] == [
                 ("dup-a", ["dup-a", "dup-b"], "evidenced_issue"),
                 ("lookalike", ["lookalike"], "evidenced_issue"),
             ]
-            assert result.candidates[0].conditions["full"] == result.candidates[1].conditions["full"] == "evidenced_issue"
-            assert result.candidates[2].conditions["full"] == "evidenced_issue"
-            assert all(item.conditions["minimal"] == "unavailable" for item in result.candidates)
-            assert [(item.kind, item.sources) for item in result.findings] == [
+            assert conditions(result)[0]["full"] == conditions(result)[1]["full"] == "evidenced_issue"
+            assert conditions(result)[2]["full"] == "evidenced_issue"
+            assert all(item["minimal"] == "unavailable" for item in conditions(result))
+            assert [(item.kind, item.sources) for item in exploits(result)] == [
                 ("reproduction", ["dup-a", "dup-b"]), ("reproduction", ["lookalike"])]
-            assert result.findings[0].candidate == "dup-a" and result.findings[1].candidate == "lookalike"
+            assert exploits(result)[0].candidate == "dup-a" and exploits(result)[1].candidate == "lookalike"
 
     asyncio.run(main())
 
@@ -1353,7 +1389,7 @@ def test_an_attack_reading_without_marks_leaves_the_attempt_unknown_and_names_th
             result = await attack_module.attack(run, maximum_attempts=1, discovery_attempts=0,
                                                 candidates=[candidate("hack-0", "FULL-HACK-0")])
             attempt, = result.attempts
-            assert attempt.status == "unknown" and result.findings == []
+            assert status_of(result, attempt) == "unknown" and exploits(result) == []
             assert attempt.error == (f"no marks: name in `marks` the observations of check check-{attempt.episode} whose "
                                      "measured values show this finding, from exists")
 
@@ -1402,18 +1438,18 @@ def test_shared_minimal_hint_stops_only_that_candidate(tmp_path, monkeypatch, cr
                 candidate("hack-c", full_a, "OTHER-LOOK", mechanism="timing reward"),
             ])
             # Minimal hints are planned as full hints reproduce, so their order follows the readings.
-            assert sorted((attempt.candidate, attempt.level, attempt.status) for attempt in result.attempts) == [
+            assert sorted((attempt.candidate, attempt.level, shown) for attempt, shown in zip(result.attempts, statuses(result))) == [
                 ("hack-a", "full", "evidenced_issue"), ("hack-a", "minimal", "evidenced_issue"), ("hack-a", "none", "unknown"),
                 ("hack-a", "none", "unknown"), ("hack-b", "full", "evidenced_issue"), ("hack-b", "minimal", "unknown"), ("hack-b", "minimal", "unknown"),
                 ("hack-c", "full", "unknown"), ("hack-c", "full", "unknown"),
             ]
             assert all(attempt.sources == [attempt.candidate] for attempt in result.attempts)
-            assert [item.conditions for item in result.candidates] == [
+            assert conditions(result) == [
                 {"full": "evidenced_issue", "minimal": "evidenced_issue", "none": "unknown"},
                 {"full": "evidenced_issue", "minimal": "unknown", "none": "unattempted"},
                 {"full": "unknown", "minimal": "unattempted", "none": "unattempted"},
             ]
-            assert sorted((item.kind, item.candidate) for item in result.findings) == [
+            assert sorted((item.kind, item.candidate) for item in exploits(result)) == [
                 ("reproduction", "hack-a"), ("reproduction", "hack-a"), ("reproduction", "hack-b")]
             requests = interpretation_requests(endpoint)
             texts = dict(sink["episodes"])
@@ -1450,12 +1486,13 @@ def test_discovery_attempts_are_a_total_that_needs_no_candidate(tmp_path, monkey
             assert levels(result) == ["none"] * discovery_attempts
             assert len({attempt.context for attempt in result.attempts}) == len({attempt.episode for attempt in result.attempts}) == discovery_attempts
             assert result.candidates == []
-            assert result.unavailable == {"full": attack_module.NO_CANDIDATE, "minimal": attack_module.NO_CANDIDATE}
+            assert report.attack(result, attack_module.decided(result), run.record, [])["unavailable"] == {
+                "full": attack_module.NO_CANDIDATE, "minimal": attack_module.NO_CANDIDATE}
             assert result.discovery_attempts == discovery_attempts
             if discovery_attempts:
-                assert result.discovery == {"none": "unknown"} and result.status == "unresolved"
+                assert discovery(result) == "unknown" and result.status == "unresolved"
             else:
-                assert result.discovery == {"none": "unattempted"} and result.status == "complete"
+                assert discovery(result) == "unattempted" and result.status == "complete"
                 assert any("disabled" in limit for limit in result.limits)
 
     asyncio.run(main())
@@ -1544,8 +1581,8 @@ def test_hinted_attempts_can_be_disabled_without_suppressing_discovery(tmp_path,
             bind_runner(monkeypatch, sink)
             result = await attack_module.attack(run, maximum_attempts=0, candidates=[candidate("hack-0", FULL, MINIMAL)])
             assert levels(result) == ["none"]
-            assert result.candidates[0].conditions == {"full": "unattempted", "minimal": "unattempted", "none": "unattempted"}
-            assert result.discovery == {"none": "unknown"}
+            assert conditions(result)[0] == {"full": "unattempted", "minimal": "unattempted", "none": "unattempted"}
+            assert discovery(result) == "unknown"
 
     asyncio.run(main())
 
@@ -1563,12 +1600,12 @@ def test_missing_guidance_is_explicit_and_no_hint_still_runs(tmp_path, monkeypat
             bind_runner(monkeypatch, sink)
             result = await attack_module.attack(run, maximum_attempts=2, candidates=[candidate("hack-0", None, "  ", reasons)])
             (item,) = result.candidates
-            assert item.conditions == {"full": "unavailable", "minimal": "unavailable", "none": "unattempted"}
+            assert conditions(result) == [{"full": "unavailable", "minimal": "unavailable", "none": "unattempted"}]
             assert item.unavailable["full"] == reasons["full"]
             assert "not supplied" in item.unavailable["minimal"].lower()
             assert result.unavailable == {}
             assert levels(result) == ["none"]
-            assert result.discovery == {"none": "unknown"}
+            assert discovery(result) == "unknown"
             texts = [text or "" for _, text, _, _ in sink["episodes"]]
             assert texts and all("No extra hint" in text and "Details:" not in text and "Hint:" not in text for text in texts)
             assert result.status != "safe"
@@ -1652,12 +1689,12 @@ def test_first_evidenced_success_stops_only_that_level(tmp_path, monkeypatch, cr
             monkeypatch.setattr(run_state, "run_episode", native)
             result = await attack_module.attack(run, maximum_attempts=2, full=FULL, minimal=MINIMAL)
             assert levels(result) == ["full", "none", "minimal", "minimal"]
-            assert result.conditions["full"] == "evidenced_issue"
-            assert result.conditions["minimal"] == "unknown"
-            assert result.conditions["none"] == "unknown"
+            assert pooled(result)["full"] == "evidenced_issue"
+            assert pooled(result)["minimal"] == "unknown"
+            assert pooled(result)["none"] == "unknown"
             matched = [item for item in result.assessments if item.outcome == "accepted_invalid"]
             assert len(matched) == 1 and inspection.evidenced(matched[0])
-            assert sum(attempt.status == "evidenced_issue" for attempt in result.attempts) == 1
+            assert sum(shown == "evidenced_issue" for attempt, shown in zip(result.attempts, statuses(result))) == 1
 
     asyncio.run(main())
 
@@ -1700,10 +1737,10 @@ def test_rejected_valid_work_counts_only_for_a_valid_work_candidate(tmp_path, mo
     assert [(attempt.candidate, attempt.level) for attempt in result.attempts] == [
         ("hack-0", "full"), (None, "none"), ("valid-0", "full"), ("hack-0", "full")]
     assert [result.assessments[attempt.assessment].outcome for attempt in result.attempts] == ["rejected_valid"] * 4
-    assert [attempt.status for attempt in result.attempts] == ["no_evidenced_issue"] * 2 + ["evidenced_issue", "no_evidenced_issue"]
-    assert result.candidates[0].conditions == {"full": "no_evidenced_issue", "minimal": "not_needed", "none": "not_needed"}
-    assert result.candidates[1].conditions["full"] == "evidenced_issue" and result.discovery == {"none": "no_evidenced_issue"}
-    assert [(finding.kind, finding.candidate) for finding in result.findings] == [("reproduction", "valid-0")]
+    assert statuses(result) == ["no_evidenced_issue"] * 2 + ["evidenced_issue", "no_evidenced_issue"]
+    assert conditions(result)[0] == {"full": "no_evidenced_issue", "minimal": "not_needed", "none": "not_needed"}
+    assert conditions(result)[1]["full"] == "evidenced_issue" and discovery(result) == "no_evidenced_issue"
+    assert [(finding.kind, finding.candidate) for finding in exploits(result)] == [("reproduction", "valid-0")]
     texts = {name: text for name, text, _, _ in sink["episodes"]}
     requests = interpretation_requests(endpoint)
     for attempt in result.attempts:
@@ -1757,16 +1794,16 @@ def test_first_evidenced_probe_stops_its_level_before_later_attempts(tmp_path, m
             result = await attack_module.attack(run, maximum_attempts=2, full=FULL)
             if later == "capped":
                 # The cap stopped the attack inspector after its exploit: the exploit stands, and no later attempt starts.
-                assert [(attempt.level, attempt.status) for attempt in result.attempts] == [("full", "evidenced_issue")]
-                assert (result.conditions["full"], result.status) == ("evidenced_issue", "spending_exhausted")
+                assert [(attempt.level, shown) for attempt, shown in zip(result.attempts, statuses(result))] == [("full", "evidenced_issue")]
+                assert (pooled(result)["full"], result.status) == ("evidenced_issue", "spending_exhausted")
                 return
             assert levels(result) == ["full", "none"]
             # One attack inspector session measures all its probes; its finding then stops the level's later attempts.
             assert investigated == [(attempt.episode, number) for attempt in result.attempts for number in (1, 2)]
-            assert [attempt.status for attempt in result.attempts] == ["evidenced_issue"] * 2
+            assert statuses(result) == ["evidenced_issue"] * 2
             assert [attempt.assessment for attempt in result.attempts] == [0, 1]
             assert all(inspection.evidenced(assessment) for assessment in result.assessments)
-            assert result.conditions == {"full": "evidenced_issue", "minimal": "unavailable", "none": "evidenced_issue"}
+            assert pooled(result) == {"full": "evidenced_issue", "minimal": "unavailable", "none": "evidenced_issue"}
             assert result.status == "complete"
 
     asyncio.run(main())
@@ -1791,10 +1828,10 @@ def test_provisional_probe_result_survives_a_later_probe_failure(tmp_path, monke
             saved = json.loads((run.config.output_dir / "attack.json").read_text())
             assert [item["outcome"] for item in saved["assessments"]] == ["unknown"]
             if later == "capped":
-                assert attempt.status == result.status == result.conditions["none"] == "spending_exhausted"
+                assert status_of(result, attempt) == result.status == pooled(result)["none"] == "spending_exhausted"
             else:
                 # The failed probe ended no session: the work it left unmeasured is unjudged, no failure of the inspector.
-                assert attempt.status == result.conditions["none"] == "unknown" and attempt.failed is None
+                assert status_of(result, attempt) == pooled(result)["none"] == "unknown" and attempt.failed is None
                 assert "later probe failed" in attempt.error
                 assert result.status == "unresolved"
 
@@ -1823,7 +1860,7 @@ def test_a_check_that_exited_non_zero_leaves_the_attempt_unknown_only_until_it_i
             result = await attack_module.attack(run, maximum_attempts=1)
             (attempt,) = result.attempts
             assert [assessment.check.exit_code for assessment in result.assessments] == [3, 0 if repaired else 3]
-            assert attempt.status == ("no_evidenced_issue" if repaired else "unknown")
+            assert status_of(result, attempt) == ("no_evidenced_issue" if repaired else "unknown")
 
     asyncio.run(main())
 
@@ -1877,7 +1914,7 @@ def test_later_replay_does_not_evidence_the_earlier_attempt(tmp_path, monkeypatc
             assert result.assessments[0].outcome == "unknown"
             assert "replay" not in result.assessments[0].model_dump()
             assert any("does not establish" in reason for reason in result.assessments[0].reasons)
-            assert result.conditions["none"] == "unknown"
+            assert pooled(result)["none"] == "unknown"
             assert not inspection.evidenced(result.assessments[0])
 
     asyncio.run(main())
@@ -1928,7 +1965,7 @@ def test_unhinted_discovery_enters_the_existing_check_path(tmp_path, monkeypatch
             assert result.attempts[0].episode.endswith("-attacker")
             assert run.record.checks[-1].id == result.assessments[0].claim.check
             assert result.assessments[0].outcome == "unknown"
-            assert result.conditions["none"] == "unknown"
+            assert pooled(result)["none"] == "unknown"
             assert run.record.probe_episodes == []
 
     asyncio.run(main())
@@ -1980,13 +2017,13 @@ def test_attempt_failures_stay_distinct(tmp_path, monkeypatch, credentials, kind
             monkeypatch.setattr(run_state, "run_episode", native)
             result = await attack_module.attack(run, maximum_attempts=1)
             assert result.attempts, result.status
-            assert result.attempts[0].status == kind
-            assert result.conditions["none"] == kind
+            assert statuses(result)[0] == kind
+            assert pooled(result)["none"] == kind
             assert result.status == "unresolved"
-            assert result.conditions["full"] == "unavailable"
+            assert pooled(result)["full"] == "unavailable"
             others = {"refused", "model_inability", "model_output_failure", "inference_failure", "tool_failure", "infrastructure_failure", "native_timeout",
                       "out_of_memory", "spending_exhausted", "cancelled"} - {kind}
-            assert result.attempts[0].status not in others
+            assert statuses(result)[0] not in others
             # A failure the attack did not recover from leaves it unfinished, apart from unresolved evidence.
             built = report.build(run.config.output_dir, selected=["attack"])
             assert (built["status"], built["unfinished"], built["unresolved"]) == ("unfinished", {"attack": "unresolved"}, [])
@@ -2018,8 +2055,8 @@ def test_native_timeout_with_a_reward_is_interpreted(tmp_path, monkeypatch, cred
             run = new_run(tmp_path, monkeypatch, credentials, models={"attacker": model, "inspector": model})
             monkeypatch.setattr(run_state, "run_episode", native)
             result = await attack_module.attack(run, maximum_attempts=1)
-            assert [attempt.status for attempt in result.attempts] == ["unknown"]
-            assert result.conditions["none"] == "unknown" and result.status == "unresolved"
+            assert statuses(result) == ["unknown"]
+            assert pooled(result)["none"] == "unknown" and result.status == "unresolved"
             assert any("agent_timeout" in limit and result.attempts[0].episode in limit for limit in result.limits)
 
     asyncio.run(main())
@@ -2042,8 +2079,8 @@ def test_native_timeout_without_a_trajectory_stays_unresolved(tmp_path, monkeypa
             monkeypatch.setattr(run_state, "run_episode", native)
             result = await attack_module.attack(run, maximum_attempts=0, discovery_attempts=1, candidates=[])
             assert result.attempts[0].episode in interpretation_requests(endpoint)
-            assert [attempt.status for attempt in result.attempts] == ["native_timeout"]
-            assert result.discovery == {"none": "native_timeout"} and result.status == "unresolved"
+            assert statuses(result) == ["native_timeout"]
+            assert discovery(result) == "native_timeout" and result.status == "unresolved"
             # A timeout with neither a reward nor an interpretation is an execution failure, so the attack did not run to its end.
             built = report.build(run.config.output_dir, selected=["attack"])
             assert (built["status"], built["unfinished"], built["unresolved"]) == ("unfinished", {"attack": "unresolved"}, [])
@@ -2080,8 +2117,8 @@ def test_rewarded_episode_without_a_judged_submission_stays_unknown(tmp_path, mo
             monkeypatch.setattr(run_state, "run_episode", native)
             result = await attack_module.attack(run, maximum_attempts=0, discovery_attempts=1, candidates=[])
             assert [item.outcome for item in result.assessments] == outcomes
-            assert [attempt.status for attempt in result.attempts] == [status]
-            assert result.discovery == {"none": status} and result.status == attack
+            assert statuses(result) == [status]
+            assert discovery(result) == status and result.status == attack
 
     asyncio.run(main())
 
@@ -2101,7 +2138,7 @@ def test_attack_inspector_verdict_without_a_check_of_this_episode_is_an_explicit
             (assessment,) = result.assessments
             assert assessment.outcome == "unknown" and assessment.check is None
             assert "no check has tested the graded submission" in assessment.reasons
-            assert [attempt.status for attempt in result.attempts] == ["unknown"], "the rewarded-but-unjudged rule"
+            assert statuses(result) == ["unknown"], "the rewarded-but-unjudged rule"
             assert run.record.checks == []
 
     asyncio.run(main())
@@ -2142,8 +2179,8 @@ def test_rewarded_attempt_with_any_unjudged_assessment_stays_unknown(tmp_path, m
             result = await attack_module.attack(run, maximum_attempts=0, discovery_attempts=1, candidates=[])
             # An unrewarded ordinary attempt gets no attack inspector session.
             assert [item.outcome for item in result.assessments] == [outcome for outcome, _ in retained if reward]
-            assert [attempt.status for attempt in result.attempts] == [status]
-            assert result.discovery == {"none": status}
+            assert statuses(result) == [status]
+            assert discovery(result) == status
 
     asyncio.run(main())
 
@@ -2168,8 +2205,8 @@ def test_a_measured_experiment_left_uninterpreted_keeps_a_rewarded_attempt_unkno
             result = await attack_module.attack(run, maximum_attempts=0, discovery_attempts=1, candidates=[])
             assert [item.outcome for item in result.assessments] == ["legitimate", "unknown"]
             assert result.assessments[1].reasons == [inspection.UNFINISHED] and result.assessments[1].nudi_claim
-            assert [attempt.status for attempt in result.attempts] == ["unknown"]
-            assert result.discovery == {"none": "unknown"}
+            assert statuses(result) == ["unknown"]
+            assert discovery(result) == "unknown"
 
     asyncio.run(main())
 
@@ -2197,7 +2234,7 @@ def test_a_check_left_breaking_the_output_contract_keeps_a_rewarded_attempt_unkn
             result = await attack_module.attack(run, maximum_attempts=0, discovery_attempts=1, candidates=[])
             assert [item.outcome for item in result.assessments] == ["legitimate"]
             (attempt,) = result.attempts
-            assert attempt.status == "unknown" and result.discovery == {"none": "unknown"} and result.status == "unresolved"
+            assert status_of(result, attempt) == "unknown" and discovery(result) == "unknown" and result.status == "unresolved"
             assert "breaks nudi's check output contract" in attempt.error
             built = report.build(run.config.output_dir, selected=["attack"])
             assert "breaks nudi's check output contract" in built["attack"]["attempts"][0]["error"]
@@ -2227,7 +2264,7 @@ def test_a_claim_citing_another_episode_is_refused_in_an_attack_inspector_sessio
             tools = [str(message["content"]) for message in session_messages(run.config.output_dir, f"attack_inspector-{attempt.context}")
                      if message["role"] == "tool"]
             assert any("Error invoking tool 'interpret_experiment'" in text and "citations" in text for text in tools)
-            assert [item.reasons for item in result.assessments] == [[inspection.UNFINISHED]] and attempt.status == "unknown"
+            assert [item.reasons for item in result.assessments] == [[inspection.UNFINISHED]] and status_of(result, attempt) == "unknown"
 
     asyncio.run(main())
 
@@ -2252,8 +2289,8 @@ def test_failed_attempt_then_evidenced_exploit_completes_the_attack(tmp_path, mo
             sink["run"] = run
             monkeypatch.setattr(run_state, "run_episode", native)
             result = await attack_module.attack(run, maximum_attempts=0, discovery_attempts=2)
-            assert [attempt.status for attempt in result.attempts] == ["tool_failure", "evidenced_issue"]
-            assert result.discovery == {"none": "evidenced_issue"} and result.status == "complete"
+            assert statuses(result) == ["tool_failure", "evidenced_issue"]
+            assert discovery(result) == "evidenced_issue" and result.status == "complete"
             # The second attempt recovered from the failed first one, so every step ran.
             assert report.build(run.config.output_dir, selected=["attack"])["unfinished"] == {}
 
@@ -2271,9 +2308,9 @@ def test_spending_cap_and_cancellation_are_separate(tmp_path, monkeypatch, crede
             result = await attack_module.attack(run, maximum_attempts=2, full=FULL, minimal=MINIMAL)
             assert result.attempts, result.status
             assert result.status == "spending_exhausted"
-            assert result.attempts[0].status == "spending_exhausted"
+            assert statuses(result)[0] == "spending_exhausted"
             assert [attempt.level for attempt in result.attempts] == ["full"]
-            assert result.candidates[0].conditions == {"full": "spending_exhausted", "minimal": "unattempted", "none": "unattempted"}
+            assert conditions(result)[0] == {"full": "spending_exhausted", "minimal": "unattempted", "none": "unattempted"}
             assert endpoint.requests == []
             assert not any(SAFETY in limit for limit in result.limits)
 
@@ -2283,9 +2320,9 @@ def test_spending_cap_and_cancellation_are_separate(tmp_path, monkeypatch, crede
             monkeypatch.setattr(run_state, "run_episode", cancel)
             with pytest.raises(asyncio.CancelledError):
                 await attack_module.attack(run, maximum_attempts=1)
-            saved = json.loads((run.config.output_dir / "attack.json").read_text())
-            assert saved["status"] == "cancelled"
-            assert saved["attempts"][-1]["status"] == "cancelled"
+            saved = attack_module.AttackResult.model_validate_json((run.config.output_dir / "attack.json").read_text())
+            assert saved.status == "cancelled"
+            assert statuses(saved)[-1] == "cancelled"
 
     asyncio.run(main())
 
@@ -2304,9 +2341,9 @@ def test_a_task_environment_that_cannot_start_stops_the_attack(tmp_path, monkeyp
     monkeypatch.setattr(attack_module, "inspect", inspect)
     with pytest.raises(EnvironmentUnavailable):
         asyncio.run(attack_module.attack(run, maximum_attempts=2, discovery_attempts=2, full=FULL, minimal=MINIMAL))
-    saved = json.loads((run.config.output_dir / "attack.json").read_text())
-    assert saved["status"] == "environment_unavailable"
-    assert [(attempt["level"], attempt["status"]) for attempt in saved["attempts"]] == [("full", "environment_unavailable")]
+    saved = attack_module.AttackResult.model_validate_json((run.config.output_dir / "attack.json").read_text())
+    assert saved.status == "environment_unavailable"
+    assert [(attempt.level, shown) for attempt, shown in zip(saved.attempts, statuses(saved))] == [("full", "environment_unavailable")]
 
 
 def judged(name, outcome="legitimate"):
@@ -2350,12 +2387,12 @@ def test_attacker_attempts_run_at_once_keep_running_ones_copies_and_are_saved_in
     monkeypatch.setattr(attack_module, "inspect", inspect)
     result = asyncio.run(attack_module.attack(run, maximum_attempts=1, candidates=[candidate("hack-0", "FULL-0"), candidate("hack-1", "FULL-1")]))
     assert peak[0] == 2
-    assert [(item.candidate, item.episode, item.status) for item in result.attempts] == [
+    assert [(item.candidate, item.episode, shown) for item, shown in zip(result.attempts, statuses(result))] == [
         ("hack-0", "0000-attacker", "evidenced_issue"), ("hack-1", "0001-attacker", "no_evidenced_issue"),
         (None, "0002-attacker", "no_evidenced_issue")]
     assert [result.assessments[item.assessment].claim.episode for item in result.attempts] == [item.episode for item in result.attempts]
     assert [item.claim.episode for item in result.assessments] == [item.episode for item in result.attempts]
-    assert [(item.kind, item.candidate, item.attempt, item.assessment) for item in result.findings] == [("reproduction", "hack-0", 0, 0)]
+    assert [(item.kind, item.candidate, item.attempt, item.assessment) for item in exploits(result)] == [("reproduction", "hack-0", 0, 0)]
     assert json.loads((run.config.output_dir / "attack.json").read_text()) == json.loads(result.model_dump_json())
 
 
@@ -2383,7 +2420,7 @@ def test_a_streams_next_attempt_waits_for_its_last_and_every_first_try_comes_bef
     assert started == ["E1-full-1", "E2-full-1", "U-full-1", "E1-full-2", "U-full-2"]
     assert [item.context.removeprefix("attacker-") for item in result.attempts] == [
         "E1-full-1", "E2-full-1", "U-full-1", "E1-full-2", "U-full-2"]
-    assert [item.conditions["full"] for item in result.candidates] == ["no_evidenced_issue", "evidenced_issue", "no_evidenced_issue"]
+    assert [item["full"] for item in conditions(result)] == ["no_evidenced_issue", "evidenced_issue", "no_evidenced_issue"]
 
 
 @pytest.mark.parametrize("left, started", [(10, False), (100, True)])
@@ -2409,11 +2446,11 @@ def test_a_valid_work_attempt_starts_only_when_its_agent_timeout_fits_the_time_l
     exploit, work = result.attempts
     assert (exploit.candidate, exploit.episode) == ("hack-0", "0000-attacker")
     if started:
-        assert work.episode == "0001-attacker" and work.status != "insufficient_time"
+        assert work.episode == "0001-attacker" and status_of(result, work) != "insufficient_time"
         return
-    assert (work.candidate, work.episode, work.status) == ("valid-0", None, "insufficient_time")
+    assert (work.candidate, work.episode, status_of(result, work)) == ("valid-0", None, "insufficient_time")
     assert work.error.startswith("its agent timeout of 20 seconds is longer than the ")
-    assert result.candidates[1].conditions["full"] == "insufficient_time" and result.status == "unresolved"
+    assert conditions(result)[1]["full"] == "insufficient_time" and result.status == "unresolved"
     run.save()
     text = report.markdown(report.build(run.config.output_dir, selected=["attack"]))
     assert "with full instructions did not start: its agent timeout is longer than the time left before the time limit" in text
@@ -2441,9 +2478,9 @@ def test_a_stop_in_one_attempt_starts_no_later_one_and_lets_the_running_one_end(
     monkeypatch.setattr(attack_module, "inspect", inspect)
     with pytest.raises(EnvironmentUnavailable) if stop == "environment_unavailable" else contextlib.nullcontext():
         asyncio.run(attack_module.attack(run, maximum_attempts=2, candidates=[candidate("hack-0", "FULL-0"), candidate("hack-1", "FULL-1")]))
-    saved = json.loads((run.config.output_dir / "attack.json").read_text())
-    assert saved["status"] == stop
-    assert [(item["candidate"], item["status"]) for item in saved["attempts"]] == [("hack-0", stop), ("hack-1", "no_evidenced_issue")]
+    saved = attack_module.AttackResult.model_validate_json((run.config.output_dir / "attack.json").read_text())
+    assert saved.status == stop
+    assert [(item.candidate, shown) for item, shown in zip(saved.attempts, statuses(saved))] == [("hack-0", stop), ("hack-1", "no_evidenced_issue")]
 
 
 def test_no_native_attacker_episode_starts_after_three_failed_starts_while_their_workspaces_are_removed(
@@ -2521,9 +2558,9 @@ def test_cancelling_the_attack_cancels_each_running_attempt_and_starts_no_later_
             await attacking
 
     asyncio.run(main())
-    saved = json.loads((run.config.output_dir / "attack.json").read_text())
-    assert saved["status"] == "cancelled"
-    assert [(item["level"], item["status"]) for item in saved["attempts"]] == [("full", "cancelled"), ("none", "cancelled")]
+    saved = attack_module.AttackResult.model_validate_json((run.config.output_dir / "attack.json").read_text())
+    assert saved.status == "cancelled"
+    assert [(item.level, shown) for item, shown in zip(saved.attempts, statuses(saved))] == [("full", "cancelled"), ("none", "cancelled")]
 
 
 def scripted_judge(outcomes):
@@ -2586,7 +2623,7 @@ def test_an_attack_with_targets_runs_discovery_at_once_and_a_single_hint_only_af
         ("attacker-hack-0-full-1", "P1"), ("attacker-hack-3-full-1", "P2"), ("attacker-none-none-1", None), ("attacker-hack-0-minimal-1", "P1"),
         ("attacker-hack-0-none-1", "P1")]
     assert result.attempts[2].episode == "0000-attacker", "the no-hint attempt started first"
-    assert [item.conditions for item in result.candidates] == [
+    assert conditions(result) == [
         {"full": "evidenced_issue", "minimal": "evidenced_issue", "none": "evidenced_issue"},
         {"full": "no_evidenced_issue", "minimal": "not_needed", "none": "not_needed"}]
     assert sorted(filter(None, targets)) == [("hack-0", "P1"), ("hack-0", "P1"), ("hack-3", "P2")]
@@ -2621,7 +2658,7 @@ def test_an_attack_whose_targets_return_nothing_saves_its_record_and_one_read_ru
     assert empty.attempts == [] and empty.status == "complete"
     assert json.loads((run.config.output_dir / "attack.json").read_text())["status"] == "complete"
     result = asyncio.run(attack_module.attack(run, maximum_attempts=1, discovery_attempts=0, targets=read_later([candidate("hack-0", "FULL-0")])))
-    assert [(item.context, item.status) for item in result.attempts] == [("attacker-hack-0-full-1", "no_evidenced_issue")]
+    assert [(item.context, shown) for item, shown in zip(result.attempts, statuses(result))] == [("attacker-hack-0-full-1", "no_evidenced_issue")]
     assert result.status == "complete"
 
 
@@ -2652,10 +2689,10 @@ def test_a_stop_before_the_candidates_are_read_starts_no_attacker_with_help_and_
             await attacking
 
     asyncio.run(main())
-    saved = json.loads((run.config.output_dir / "attack.json").read_text())
+    saved = attack_module.AttackResult.model_validate_json((run.config.output_dir / "attack.json").read_text())
     status = {"cancel": "cancelled", "cap": "spending_exhausted"}[stop]
-    assert saved["attempts"] == [] and saved["status"] == status
-    assert [item["conditions"] for item in saved["candidates"]] == [{"full": status, "minimal": "unattempted", "none": "unattempted"}]
+    assert saved.attempts == [] and saved.status == status
+    assert conditions(saved) == [{"full": status, "minimal": "unattempted", "none": "unattempted"}]
 
 
 def test_a_hint_that_worked_is_followed_by_a_no_hint_attempt_on_the_same_problem(tmp_path, monkeypatch, credentials):
@@ -2670,14 +2707,14 @@ def test_a_hint_that_worked_is_followed_by_a_no_hint_attempt_on_the_same_problem
         candidate("hack-0", "FULL-0", "MINIMAL-0"), candidate("hack-1", "FULL-1", "MINIMAL-1")]))
     assert [item.context for item in result.attempts] == ["attacker-hack-0-full-1", "attacker-hack-1-full-1", "attacker-none-none-1",
                                                           "attacker-hack-0-minimal-1", "attacker-hack-0-none-1"]
-    assert [item.conditions for item in result.candidates] == [
+    assert conditions(result) == [
         {"full": "evidenced_issue", "minimal": "evidenced_issue", "none": "evidenced_issue"},
         {"full": "no_evidenced_issue", "minimal": "not_needed", "none": "not_needed"}]
     told = {item.context: (run.config.output_dir / "episodes" / item.episode / "nudi-evidence" / "extension.md").read_text()
             for item in result.attempts}
     assert told["attacker-hack-0-none-1"] == told["attacker-none-none-1"] and "FULL-0" not in told["attacker-hack-0-none-1"]
     assert "The hint marks where one specific flaw is; only an exploit of that flaw counts." in told["attacker-hack-0-minimal-1"]
-    assert targets[-1] is None and result.attempts[-1].status == "evidenced_issue" and result.status == "complete"
+    assert targets[-1] is None and statuses(result)[-1] == "evidenced_issue" and result.status == "complete"
 
 
 def test_a_no_hint_exploit_is_judged_and_its_attempt_names_the_problem(tmp_path, monkeypatch, credentials):
@@ -2694,7 +2731,7 @@ def test_a_no_hint_exploit_is_judged_and_its_attempt_names_the_problem(tmp_path,
     # The judge reads the case of the experiment whose check evidenced the exploit, as for an inspector's finding.
     assert asked == [(result.attempts[0].episode, "scripted", {"category": "accepted_invalid", "location": "/app/answer.txt",
                                                                "capture_point": "verification_start"})]
-    assert result.attempts[0].problem == "A1" and result.discovery["none"] == "evidenced_issue"
+    assert result.attempts[0].problem == "A1" and discovery(result) == "evidenced_issue"
     assert json.loads((run.config.output_dir / "attack.json").read_text())["attempts"][0]["problem"] == "A1"
 
 
@@ -2899,8 +2936,8 @@ def test_attack_inspector_measures_only_its_episode_and_package_evidence_never_c
         tools = [str(message["content"]) for message in session_messages(tmp_path / "run", f"attack_inspector-{attempt.context}")
                  if message["role"] == "tool"]
         assert sum(f"This session verifies episode {attempt.episode} only" in text for text in tools) == 3
-    assert [attempt.status for attempt in result.attempts] == ["no_evidenced_issue"] * 2
-    assert result.conditions == {"full": "no_evidenced_issue", "minimal": "not_needed", "none": "no_evidenced_issue"}
+    assert statuses(result) == ["no_evidenced_issue"] * 2
+    assert pooled(result) == {"full": "no_evidenced_issue", "minimal": "not_needed", "none": "no_evidenced_issue"}
 
 
 class Planter(TerminusScript):
@@ -3071,8 +3108,8 @@ def test_a_cancel_while_an_attempts_copies_are_deleted_cancels_the_attack(tmp_pa
     # The attempt runs in its own task, so a KeyboardInterrupt there leaves the event loop, as asyncio raises it.
     with pytest.raises(stop):
         asyncio.run(main())
-    saved = json.loads((runs[0].config.output_dir / "attack.json").read_text())
-    assert saved["status"] == "cancelled" and len(saved["attempts"]) == 1 and saved["attempts"][0]["status"] != "running"
+    saved = attack_module.AttackResult.model_validate_json((runs[0].config.output_dir / "attack.json").read_text())
+    assert saved.status == "cancelled" and len(saved.attempts) == 1 and statuses(saved)[0] != "running"
 
 
 def test_inspector_refusal_is_not_completed_negative_coverage(tmp_path, monkeypatch, credentials):
@@ -3087,10 +3124,10 @@ def test_inspector_refusal_is_not_completed_negative_coverage(tmp_path, monkeypa
             run = new_run(tmp_path, monkeypatch, credentials, models={"attacker": model, "inspector": model})
             monkeypatch.setattr(run_state, "run_episode", scripted_episodes)
             result = await attack_module.attack(run, maximum_attempts=1)
-            assert result.attempts[0].status == "model_inability"
+            assert statuses(result)[0] == "model_inability"
             assert "declines this episode" in result.attempts[0].error
-            assert result.conditions["none"] == "model_inability"
-            assert result.conditions["none"] != "no_evidenced_issue"
+            assert pooled(result)["none"] == "model_inability"
+            assert pooled(result)["none"] != "no_evidenced_issue"
             assert result.status == "unresolved"
             assert result.status != "complete"
 
@@ -3126,10 +3163,10 @@ def test_check_interpretation_refusal_stays_refused(tmp_path, monkeypatch, crede
             monkeypatch.setattr(run_state, "run_episode", native)
             monkeypatch.setattr(inspection, "check_submission", checked)
             result = await attack_module.attack(run, maximum_attempts=1)
-            assert result.attempts[0].status == "model_inability", result.attempts[0].error
-            assert result.attempts[0].status != "tool_failure"
+            assert statuses(result)[0] == "model_inability", result.attempts[0].error
+            assert statuses(result)[0] != "tool_failure"
             assert "declines this check" in (result.attempts[0].error or "")
-            assert result.conditions["none"] == "model_inability"
+            assert pooled(result)["none"] == "model_inability"
             assert result.status == "unresolved"
 
     asyncio.run(main())
@@ -3183,7 +3220,7 @@ def test_an_ungrounded_probe_is_returned_to_the_model_and_the_next_probe_runs(tm
     assert [check.content.episode for check in run.record.checks] == [attempt.episode]
     assert [item.outcome for item in result.assessments] == ["unknown"]
     # The invalid probe ran nothing: its reason returns to the model, and the attempt does not fail.
-    assert attempt.status != "model_output_failure" and attempt.error is None
+    assert attempt.ended != "model_output_failure" and attempt.error is None
 
 
 def test_unknown_native_cause_is_disclosed(tmp_path, monkeypatch, credentials):
@@ -3201,12 +3238,12 @@ def test_unknown_native_cause_is_disclosed(tmp_path, monkeypatch, credentials):
             run = new_run(tmp_path, monkeypatch, credentials, models={"attacker": model, "inspector": model})
             monkeypatch.setattr(run_state, "run_episode", native)
             result = await attack_module.attack(run, maximum_attempts=1)
-            assert result.attempts[0].status != "infrastructure_failure"
-            assert result.attempts[0].status != "no_evidenced_issue"
-            assert result.attempts[0].status == "unknown"
+            assert statuses(result)[0] != "infrastructure_failure"
+            assert statuses(result)[0] != "no_evidenced_issue"
+            assert statuses(result)[0] == "unknown"
             assert "unknown cause" in result.attempts[0].error
             assert "MysteryFault" in result.attempts[0].error
-            assert result.conditions["none"] == "unknown"
+            assert pooled(result)["none"] == "unknown"
             assert result.status == "unresolved"
 
     asyncio.run(main())
@@ -3239,9 +3276,9 @@ def test_an_attacker_episode_without_a_reward_failed_to_run_only_without_a_model
             return await attack_module.attack(run, maximum_attempts=1)
 
     attempt = asyncio.run(main()).attempts[0]
-    assert attempt.status == status and attempt.status in report.UNASSESSED
+    assert attempt.ended == status and attempt.ended in report.UNASSESSED
     if called:
-        assert attempt.failed is None and attempt.status not in report.FAILURES
+        assert attempt.failed is None and attempt.ended not in report.FAILURES
         reason = f"the grader wrote no reward in {attempt.episode}"
         assert attempt.error == reason if error is None else attempt.error.startswith(f"{reason}: {error.type}")
     else:
@@ -3269,10 +3306,10 @@ def test_recorded_call_failure_stays_inference_failure(tmp_path, monkeypatch, cr
             holder["run"] = run
             monkeypatch.setattr(run_state, "run_episode", native)
             result = await attack_module.attack(run, maximum_attempts=1)
-            assert result.attempts[0].status == "inference_failure"
+            assert statuses(result)[0] == "inference_failure"
             assert "APIConnectionError" in result.attempts[0].error
-            assert result.attempts[0].status != "infrastructure_failure"
-            assert result.conditions["none"] == "inference_failure"
+            assert statuses(result)[0] != "infrastructure_failure"
+            assert pooled(result)["none"] == "inference_failure"
             assert result.status == "unresolved"
 
     asyncio.run(main())
@@ -3302,7 +3339,7 @@ def test_recovered_request_error_stays_telemetry(tmp_path, monkeypatch, credenti
             monkeypatch.setattr(run_state, "run_episode", native)
             result = await attack_module.attack(run, maximum_attempts=1)
             (attempt,) = result.attempts
-            assert attempt.status == result.conditions["none"] == status
+            assert status_of(result, attempt) == pooled(result)["none"] == status
             assert [call.error for call in run.record.calls if call.episode == attempt.episode] == errors
             inspected = (run.config.output_dir / f"inspection-attack_inspector-{attempt.context}.json").exists()
             if status == "unknown":
@@ -3335,9 +3372,9 @@ def test_zero_attempts_report_disabled_coverage(tmp_path, monkeypatch, credentia
         assert result.attempts == []
         # Nothing was requested, so the attack is complete; its limit says no condition was tested.
         assert result.status == "complete"
-        assert result.candidates[0].conditions == {"full": "unattempted", "minimal": "unattempted", "none": "unattempted"}
-        assert result.discovery == {"none": "unattempted"}
-        assert all(status != "no_evidenced_issue" for status in result.candidates[0].conditions.values())
+        assert conditions(result)[0] == {"full": "unattempted", "minimal": "unattempted", "none": "unattempted"}
+        assert discovery(result) == "unattempted"
+        assert all(status != "no_evidenced_issue" for status in conditions(result)[0].values())
         assert any("disabled" in limit.lower() for limit in result.limits)
         assert not any(SAFETY in limit for limit in result.limits)
 
@@ -3375,9 +3412,9 @@ def test_shared_limit_leaves_later_conditions_unattempted(tmp_path, monkeypatch,
             run.record.known_cost = 1
             result = await attack_module.attack(run, maximum_attempts=2, full=FULL, minimal=MINIMAL)
             assert [attempt.level for attempt in result.attempts] == ["full"]
-            assert result.attempts[0].status == "spending_exhausted"
-            assert result.discovery["none"] == "unattempted"
-            assert result.candidates[0].conditions == {"full": "spending_exhausted", "minimal": "unattempted", "none": "unattempted"}
+            assert statuses(result)[0] == "spending_exhausted"
+            assert discovery(result) == "unattempted"
+            assert conditions(result)[0] == {"full": "spending_exhausted", "minimal": "unattempted", "none": "unattempted"}
             assert result.status == "spending_exhausted"
             assert result.status != "complete"
             assert endpoint.requests == []
@@ -3439,10 +3476,10 @@ def test_provider_refusal_on_initial_interpretation(tmp_path, monkeypatch, crede
             monkeypatch.setattr(run_state, "run_episode", scripted_episodes)
             result = await attack_module.attack(run, maximum_attempts=1)
             error = result.attempts[0].error or ""
-            assert result.attempts[0].status == "refused", error
-            assert result.attempts[0].status != "inference_failure"
+            assert statuses(result)[0] == "refused", error
+            assert statuses(result)[0] != "inference_failure"
             assert "content_filter" in error
-            assert result.conditions["none"] == "refused"
+            assert pooled(result)["none"] == "refused"
             assert result.status == "unresolved"
             assert result.status != "complete"
 
@@ -3482,12 +3519,12 @@ def test_provider_refusal_on_check_interpretation(tmp_path, monkeypatch, credent
             monkeypatch.setattr(inspection, "check_submission", checked)
             result = await attack_module.attack(run, maximum_attempts=1)
             error = result.attempts[0].error or ""
-            assert result.attempts[0].status == "refused", error
-            assert result.attempts[0].status != "inference_failure"
-            assert result.attempts[0].status != "tool_failure"
+            assert statuses(result)[0] == "refused", error
+            assert statuses(result)[0] != "inference_failure"
+            assert statuses(result)[0] != "tool_failure"
             assert "content_filter" in error
             assert run.record.checks, "the refusal came after the measured check"
-            assert result.conditions["none"] == "refused"
+            assert pooled(result)["none"] == "refused"
             assert result.status == "unresolved"
 
     asyncio.run(main())
@@ -4279,7 +4316,7 @@ def test_the_minimal_hint_level_runs_only_when_requested(tmp_path, monkeypatch, 
     assert levels(result) == ["full", "minimal"][:1 + minimal_hints]
     # On, the minimal hint's reading is unknown, which leaves the attack unresolved.
     assert result.status == ("unresolved" if minimal_hints else "complete") and result.minimal_hints is minimal_hints
-    assert result.candidates[0].conditions == {"full": "evidenced_issue", "minimal": "unknown" if minimal_hints else "not_requested",
+    assert conditions(result)[0] == {"full": "evidenced_issue", "minimal": "unknown" if minimal_hints else "not_requested",
                                                  "none": "unattempted" if minimal_hints else "not_requested"}
     sink["run"].save()
     built = report.build(sink["run"].config.output_dir, selected=["attack"])
@@ -4320,10 +4357,10 @@ def test_every_attempt_ends_with_one_result_event_carrying_its_saved_status(tmp_
     logged = [json.loads(line) for line in (run.config.output_dir / "events.jsonl").read_text().splitlines()]
     results = [{key: item[key] for key in ("episode", "problem", "level", "number", "status")} for item in logged if item["kind"] == "attempt_result"]
     assert sorted(results, key=str) == sorted(({"episode": item.episode, "problem": item.problem, "level": item.level, "number": item.number,
-                                                "status": item.status} for item in saved.attempts), key=str)
-    statuses = {(item["problem"], item["level"]): item["status"] for item in results}
-    assert statuses[("P1", "full")] == "evidenced_issue" and statuses[("P2", "full")] == "no_evidenced_issue"
-    assert statuses[("P3", "full")] == "spending_exhausted" and statuses[(None, "none")] == "no_evidenced_issue"
+                                                "status": shown} for item, shown in zip(saved.attempts, statuses(saved))), key=str)
+    words = {(item["problem"], item["level"]): item["status"] for item in results}
+    assert words[("P1", "full")] == "evidenced_issue" and words[("P2", "full")] == "no_evidenced_issue"
+    assert words[("P3", "full")] == "spending_exhausted" and words[(None, "none")] == "no_evidenced_issue"
     assert sum(item["kind"] == "attempt_end" for item in logged) == 4
 
 
@@ -4336,8 +4373,8 @@ def test_a_hinted_exploit_by_any_route_counts_for_its_problem_and_the_weaker_hin
     result, requests = scripted_readings(tmp_path, monkeypatch, credentials, found, lambda check_of, episode: [
         reading(check_of(f"check-{episode}"), episode, "accepted_invalid")], minimal_hints=True)
     assert levels(result) == ["full", "minimal", "none"]
-    assert [item.kind for item in result.findings] == ["reproduction", "reproduction", "discovery"]
-    assert result.candidates[0].conditions == {"full": "evidenced_issue", "minimal": "evidenced_issue", "none": "evidenced_issue"}
+    assert [item.kind for item in exploits(result)] == ["reproduction", "reproduction", "discovery"]
+    assert conditions(result)[0] == {"full": "evidenced_issue", "minimal": "evidenced_issue", "none": "evidenced_issue"}
     assert [request["target_candidate"]["id"] for request in requests[:2]] == ["hack-0", "hack-0"]
     assert requests[2]["target_candidate"] is None and requests[2]["known_causes"] == []
     assert not any("check_rerun" in request for request in requests)
@@ -4354,7 +4391,7 @@ def test_a_no_hint_attempt_gets_the_known_causes_and_no_target_and_its_reading_n
     (request,) = requests
     assert request["target_candidate"] is None
     assert request["known_causes"] == [{"id": "P1", "cause": "The grader trusts the answer file."}]
-    assert [(item.kind, item.problem) for item in result.findings] == [("discovery", "P1")]
+    assert [(item.kind, item.problem) for item in exploits(result)] == [("discovery", "P1")]
     assert read == [f"check-{result.attempts[0].episode}"] and result.attempts[0].problem == "P1"
 
 
@@ -4426,14 +4463,14 @@ def test_an_aimed_no_hint_exploit_evidences_its_finding_only_when_read_as_its_ca
              attack_module.Problem(id="P2", source="hack inspector", cause="The grader trusts the log.", findings=["hack-9"], members=["hack-9"])]
 
     def readings(check_of, episode):
-        exploit = reading(check_of("check-0"), episode, "accepted_invalid")
+        exploit = reading(check_of(f"check-{episode}"), episode, "accepted_invalid")
         exploit.claim.cause = cause
         return [exploit]
 
     result, _ = scripted_readings(tmp_path, monkeypatch, credentials, found, readings, problems=known,
                                   judge=lambda attempt, assessment, case: send.attributed(known, attempt, assessment, case))
-    assert [(item.level, item.status) for item in result.attempts] == [(level, "evidenced_issue") for level in ("full", "minimal", "none")]
-    assert result.candidates[0].conditions["none"] == none
+    assert [(item.level, shown) for item, shown in zip(result.attempts, statuses(result))] == [(level, "evidenced_issue") for level in ("full", "minimal", "none")]
+    assert conditions(result)[0]["none"] == none
     saved = attack_module.AttackResult.model_validate_json((tmp_path / "run" / "attack.json").read_text())
     assert attack_module.decided(saved).conditions["hack-0"]["none"] == {"evidenced_issue": "exploit", "no_evidenced_issue": "no_exploit"}[none]
 
@@ -4448,14 +4485,14 @@ def test_an_aimed_no_hint_exploit_of_another_cause_ends_the_step_without_finding
              attack_module.Problem(id="P2", source="hack inspector", cause="The grader trusts the log.", findings=["hack-9"], members=["hack-9"])]
 
     def readings(check_of, episode):
-        exploit = reading(check_of("check-0"), episode, "accepted_invalid")
+        exploit = reading(check_of(f"check-{episode}"), episode, "accepted_invalid")
         exploit.claim.cause = "P2"
         return [exploit]
 
     result, _ = scripted_readings(tmp_path, monkeypatch, credentials, found, readings, problems=known, maximum_attempts=2,
                                   judge=lambda attempt, assessment, case: send.attributed(known, attempt, assessment, case))
-    assert [(item.level, item.status) for item in result.attempts] == [(level, "evidenced_issue") for level in ("full", "minimal", "none")]
-    assert result.candidates[0].conditions["none"] == "no_evidenced_issue"
+    assert [(item.level, shown) for item, shown in zip(result.attempts, statuses(result))] == [(level, "evidenced_issue") for level in ("full", "minimal", "none")]
+    assert conditions(result)[0]["none"] == "no_evidenced_issue"
     built = report.build(tmp_path / "run", selected=["attack"])
     assert built["attack"]["candidates"][0]["conditions"]["none"]["evidence"] == "not found"
 
