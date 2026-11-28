@@ -204,7 +204,7 @@ func TestFollowRefuses(t *testing.T) {
 	stopped := ev("00:00", "run_start", "") + ev("00:01", "run_end", `, "status": "stopped", "report": null`)
 	for _, c := range []struct{ log, report, arg, want string }{
 		{stopped, "", "", "the run ended with status stopped and nudi wrote no report.json"},
-		{ev("00:00", "run_start", "") + ev("00:01", "run_end", `, "status": "complete", "report": "report.json"`), `{"status": "complete"}`, "", "older than 0.0.0"},
+		{ev("00:00", "run_start", "") + ev("00:01", "run_end", `, "status": "complete", "report": "report.json"`), `{"status": "complete"}`, "", "was written by an older nudi"},
 		{ev("00:00", "run_start", "") + `{"v": 2, "kind": "run_start"}` + "\n", "", "", "line 2 has format version 2; this viewer reads version 1"},
 		{stopped, "", "1", "--follow takes a run folder and no finding or cause"},
 	} {

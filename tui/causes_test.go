@@ -23,12 +23,11 @@ func causeIDs(r Report) []string {
 	return out
 }
 
-// A schema 4 report's causes hold their findings, in the order Results lists them and numbered so: by the heading of
-// their type, best level first under each. Attacker findings get short refs, and a finding read as its cause stays out
-// of the findings whose tries count.
+// A report's causes hold their findings, in the order Results lists them and numbered so: by the heading of their
+// type, best level first under each. A finding read as its cause stays out of the findings whose tries count.
 func TestCausesLoad(t *testing.T) {
 	r := fixture(t, "causes")
-	want := []string{"C1: hack-1 hack-3 A2", "C3: hack-4", "C4: grader-12", "C6: A1", "C7: A3", "C2: hack-2", "C5: grader-13"}
+	want := []string{"C1: hack-1 hack-3 0016-attacker", "C3: hack-4", "C4: grader-12", "C6: 0017-attacker", "C7: 0018-attacker", "C2: hack-2", "C5: grader-13"}
 	if got := causeIDs(r); !slices.Equal(got, want) {
 		t.Fatalf("causes %v, want %v", got, want)
 	}
@@ -40,7 +39,7 @@ func TestCausesLoad(t *testing.T) {
 	if slices.ContainsFunc(r.Attack.Problems, Problem.judged) || len(r.Attack.Problems) != 7 || r.Causes[4].Level != 0 {
 		t.Errorf("findings whose tries count: %d", len(r.Attack.Problems))
 	}
-	if f := r.Causes[0].Findings[2]; !f.ReadAs || f.Finding != "0016-attacker" || f.CauseID != "C1" {
+	if f := r.Causes[0].Findings[2]; !f.ReadAs || f.ID != "0016-attacker" || f.CauseID != "C1" {
 		t.Errorf("read as: %+v", f)
 	}
 }
@@ -55,35 +54,6 @@ func TestOnlyANoHintExploitIsJudgedToUseItsCause(t *testing.T) {
 	f.Kind = "reproduction"
 	if f.judged() {
 		t.Errorf("a reproduction read as its cause is judged: %+v", f)
-	}
-}
-
-// Older reports convert in one place: each problem is a cause of its own under its id, and a schema 3 cause row groups
-// its problems, with its no-hint readings as findings read as it and its unattacked problems marked.
-func TestOldReportsBecomeCauses(t *testing.T) {
-	r := fixture(t, "full-schema3")
-	want := []string{"P1: P1", "hack-3: hack-3", "P3: P3", "grader-12: grader-12", "P2: P2", "grader-13: grader-13"}
-	if got := causeIDs(r); !slices.Equal(got, want) {
-		t.Errorf("schema 3 without rows: %v", got)
-	}
-	if c := r.Causes[3]; c.N != 4 || strings.Contains(c.Cause, "unchecked") || c.Cause == "" {
-		t.Errorf("an older cause named by a generic mechanism: %+v", c)
-	}
-	b := strings.Replace(readFixture(t, "full-schema3"), `"causes": []`, `"causes": [{"id": "C1", "cause": "The grader trusts PATH.", "level": 5,
-		"label": "●●●●● exploit", "problems": ["P1", "P3"], "readings": ["0008-attacker"], "not_attacked": ["P3"]}]`, 1)
-	r = loadBody(t, b)
-	if got := causeIDs(r); got[0] != "C1: P1 P3 A1" || len(got) != 5 {
-		t.Fatalf("schema 3 rows: %v", got)
-	}
-	c := r.Causes[0]
-	if f := c.Findings[1]; !f.notAttackedAlone() || c.Findings[0].ReadAs {
-		t.Errorf("not attacked: %+v", f)
-	}
-	if f := c.Findings[2]; !f.judged() || f.Level != 5 || f.Cause == "" {
-		t.Errorf("reading: %+v", f)
-	}
-	if r := fixture(t, "full-0.0.0"); r.Causes != nil {
-		t.Errorf("a report without problems has causes: %v", causeIDs(r))
 	}
 }
 
@@ -180,8 +150,8 @@ func TestCauseArgument(t *testing.T) {
 	if n, _, _ := findingNumber(r, found, "C2"); n == 0 || n != evidenceOf(found, c2.Findings[0]) {
 		t.Errorf("C2 opens %d", n)
 	}
-	if n, _, _ := findingNumber(r, found, "A2"); n == 0 || found[n-1].Claim.Episode != "0016-attacker" {
-		t.Errorf("A2 opens %d", n)
+	if n, _, _ := findingNumber(r, found, "0016-attacker"); n == 0 || found[n-1].Claim.Episode != "0016-attacker" {
+		t.Errorf("0016-attacker opens %d", n)
 	}
 	if _, _, err := findingNumber(r, found, "C9"); err == nil || err.Error() != "run has no cause or finding C9" {
 		t.Errorf("C9: %v", err)
@@ -287,9 +257,6 @@ func TestPlainCauses(t *testing.T) {
 		!strings.Contains(s, "◆ cause      associated to cause 1") || strings.Contains(s, "\nPROBLEMS") || !strings.Contains(s, "  Cause 6  Answers are compared as raw strings.\n      Mechanism ") ||
 		strings.Contains(s[:strings.Index(s, "EVIDENCE")], "hack-") {
 		t.Errorf("plain:\n%s", s)
-	}
-	if s := plainReport(fixture(t, "full-schema3"), plainW); !strings.Contains(s, "CAUSES\n  Cause 1  The test runs bash") || strings.Contains(s, "Finding     ") || strings.Contains(s, "unchecked requirement") {
-		t.Errorf("older plain:\n%s", s)
 	}
 }
 
@@ -487,13 +454,9 @@ func TestAbandonedNames(t *testing.T) {
 			t.Errorf("no sentence cut at %d:\n%s", w, rows)
 		}
 	}
-	old := plainTab(fixture(t, "full-schema3"), results, "o")
-	if strings.Contains(old, "unchecked requirement") || !strings.Contains(old, "Skips a requirement the grader never checks") {
-		t.Errorf("older names:\n%s", old)
-	}
 	r := fixture(t, "causes")
-	r.Inspections, r.Attack.Leads = nil, nil
-	delete(r.Attack.Findings, "legitimate")
+	three := 3
+	r.Abandoned = []Abandoned{{State: "standalone", Source: "attack", Index: &three}}
 	s := plainTab(r, results, "o")
 	rows := s[strings.Index(s, "Abandoned Findings"):strings.Index(s, "Suspected findings")]
 	if strings.Contains(rows, "Ref") || !strings.Contains(rows, "A wrapper script returns 0.") || strings.Contains(rows, "-attacker") {
@@ -534,9 +497,9 @@ func TestFindingTimeline(t *testing.T) {
 func TestANoHintTryWithoutADiscoveryExploitDemonstratedNoHack(t *testing.T) {
 	_, r := edited(t, "causes", func(raw map[string]any) {
 		at := raw["attack"].(map[string]any)
-		at["attempts"].([]any)[5].(map[string]any)["status"] = "no_evidenced_issue"
-		exploits := at["exploits"].(map[string]any)
-		exploits["discovery"] = slices.DeleteFunc(exploits["discovery"].([]any), func(e any) bool { return e.(map[string]any)["attempt"] == 5.0 })
+		attempt := at["attempts"].([]any)[5].(map[string]any)
+		attempt["result"], attempt["exploit"] = "no_exploit", nil
+		at["no_hint"].([]any)[1] = map[string]any{"attempt": 5.0, "result": "no", "cause": nil}
 		f := findingIn(raw, "0017-attacker")
 		f["outcome"], f["type"], f["kind"] = "rejected_valid", "false_negative", nil
 	})

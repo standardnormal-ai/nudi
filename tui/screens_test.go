@@ -9,7 +9,7 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
-var screenFixtures = []string{"full", "clean", "full-0.0.0", "time-limit", "pipeline-full", "causes"}
+var screenFixtures = []string{"full", "clean", "time-limit", "causes"}
 
 // Every tab of each fixture at 100 columns, as it opens: Results first, then the four phases with nothing expanded.
 func TestScreens(t *testing.T) {
@@ -118,7 +118,7 @@ func TestPhasesNotRun(t *testing.T) {
 // An attack that ran no episode because no finding had full guidance saves its result with status "not run"; the
 // Attack tab shows that result and the limit saying why, not that the attack did not start.
 func TestAttackNotRunShowsItsLimit(t *testing.T) {
-	r, err := load(writeReport(t, `{"schema_version": 4, "answer": ["Not tested", "x"], "analyses": {"attack": "not run"},
+	r, err := load(writeReport(t, `{"answer": ["Not tested", "x"], "analyses": {"attack": "not run"},
 		"attack": {"status": "not run", "maximum_attempts": 1, "attempts": [], "limits": ["No Attacker attempt ran: no candidate had full_guidance."],
 		"discovery": {"status": "unattempted", "attempts": 0, "maximum_attempts": 0}}}`))
 	if err != nil {

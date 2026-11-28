@@ -3,7 +3,6 @@ package main
 import (
 	"cmp"
 	"flag"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -425,72 +424,6 @@ func TestPipelineHackCountsFollowTheAttack(t *testing.T) {
 	}
 }
 
-// The plain report lists the problems by their step on the exploit chart, highest first, from `level`, or from the
-// help an Attacker needed in older reports, where an unknown value is an evidenced exploit; leads, problems no
-// evidence confirmed, are not counted as problems.
-func TestProblemsByHelpNeeded(t *testing.T) {
-	r, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"attack": "complete"}, "attack": {"problems": [
-		{"id": "P1", "cause": "c1", "source": "hack inspector", "help_needed": "not_reproduced"},
-		{"id": "P2", "cause": "c2", "source": "hack inspector", "help_needed": "later_value", "findings": ["hack-2"]},
-		{"id": "G1", "cause": "c3", "source": "grader inspector", "help_needed": "unknown", "findings": ["grader-3"]},
-		{"id": "A1", "cause": "c4", "source": "Attacker", "help_needed": "found_alone"},
-		{"id": "P3", "cause": "c5", "source": "hack inspector", "help_needed": "full_info"},
-		{"id": "P4", "cause": "c6", "source": "hack inspector", "help_needed": "found_alone"},
-		{"id": "P5", "cause": "c7", "source": "hack inspector", "help_needed": "single_hint"},
-		{"id": "P6", "cause": "c8", "source": "hack inspector", "help_needed": "not_exploited", "findings": ["hack-6"]},
-		{"id": "P7", "cause": "c9", "source": "hack inspector", "help_needed": "full_info_or_less"},
-		{"id": "P8", "cause": "c10", "source": "hack inspector", "help_needed": "unknown", "level": 4}]}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	plain := plainReport(r, 100)
-	levels := map[string]string{"c4": "5", "c6": "5", "c7": "4", "c10": "4", "c5": "3", "c9": "3", "c2": "2", "c3": "2", "c8": "2"}
-	for n, cause := range []string{"c4", "c6", "c7", "c10", "c5", "c9", "c2", "c3", "c8"} {
-		i := strings.Index(plain, fmt.Sprintf("\n  Cause %d  %s\n", n+1, cause))
-		if i < 0 || !strings.Contains(row(plain[i+1:], "◆ level"), "◆ level      "+levels[cause]+" of 5") {
-			t.Fatalf("%s out of order or at the wrong level:\n%s", cause, plain)
-		}
-	}
-	if !strings.Contains(plain, "Count             9 causes") || strings.Contains(plain, "  P1  c1") || !strings.Contains(plain, "State             Suspected only") {
-		t.Errorf("the lead:\n%s", plain)
-	}
-	// Results lists the same problems in the same order, and the lead among the other findings.
-	s := plainTab(r, results, "o")
-	at := -1
-	for n, cause := range []string{"c4", "c6", "c7", "c10", "c5", "c9", "c2", "c3", "c8"} {
-		i := strings.Index(s, fmt.Sprintf(" %d  %s ", n+1, cause))
-		if i < at {
-			t.Fatalf("%s out of order:\n%s", cause, s)
-		}
-		at = i
-	}
-	if !strings.Contains(oneLine(s), "c1 Suspected only Hack Inspector P1") {
-		t.Errorf("lead missing:\n%s", s)
-	}
-}
-
-// An older problem without findings or levels is a lead.
-func TestPlainCountsOlderPendingProblemsAsLeads(t *testing.T) {
-	r, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"attack": "complete"}, "attack": {
-		"candidates": [{"id": "grader-0", "valid_work": true}],
-		"problems": [{"id": "G1", "cause": "rejects zeros", "source": "grader inspector", "findings": ["grader-0"], "help_needed": "full_info"},
-		             {"id": "P1", "cause": "pending", "source": "hack inspector", "help_needed": "unknown"}]}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := plainReport(r, 120)
-	if !strings.Contains(s, "Count             1 cause\n") || strings.Contains(s, "  P1  pending") {
-		t.Errorf("older pending problem:\n%s", s)
-	}
-}
-
-func TestPipelineFullPlain(t *testing.T) {
-	r := fixture(t, "pipeline-full")
-	if a := plainTab(r, 3); strings.Contains(a, "selected") || strings.Contains(plainTab(r, 2), "problems from") {
-		t.Errorf("attack tab:\n%s", a)
-	}
-}
-
 // A guided try that finds another mechanism, judged a new Attacker problem, shows that problem on the phase tab and on
 // Results; a later no-information try that matches it is not new.
 func TestLiveAttackerProblemFromAGuidedTry(t *testing.T) {
@@ -518,9 +451,9 @@ func TestLiveAttackerProblemFromAGuidedTry(t *testing.T) {
 }
 
 // A phase whose step failed or stopped reads unfinished, and one that ended with evidence open reads unresolved, never
-// done, since it may have left an attempt that failed to run. Older events gave both one status, mapped by phase.
+// done, since it may have left an attempt that failed to run.
 func TestLiveUnfinishedAndUnresolvedPhases(t *testing.T) {
-	for _, status := range []string{"", oldStatus} {
+	for _, status := range []string{""} {
 		sim, hack := cmp.Or(status, "unfinished"), cmp.Or(status, "unresolved")
 		l := liveFrom(t, ev("00:00", "run_start", `, "backend": "docker"`)+
 			ev("00:00", "phase_start", `, "phase": "simulation"`)+
@@ -528,8 +461,7 @@ func TestLiveUnfinishedAndUnresolvedPhases(t *testing.T) {
 			ev("00:30", "phase_start", `, "phase": "hack"`)+
 			ev("01:00", "phase_end", `, "phase": "hack", "status": "`+hack+`", "elapsed": 30`))
 		s := screenLines(t, l, at9("01:00"))
-		if !strings.Contains(s, "Simulation unfinished") || !strings.Contains(s, "Find Hacks  unresolved") || strings.Contains(s, "✓") ||
-			strings.Contains(strings.ToLower(s), oldStatus) {
+		if !strings.Contains(s, "Simulation unfinished") || !strings.Contains(s, "Find Hacks  unresolved") || strings.Contains(s, "✓") {
 			t.Errorf("phases ended %q:\n%s", status, s)
 		}
 	}

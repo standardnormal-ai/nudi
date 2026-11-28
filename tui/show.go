@@ -128,13 +128,13 @@ var typeNames = map[string]string{
 	"Hack":           "Hack: the reward was earned without doing the task",
 }
 
-// findingProblem is the problem that holds finding f, or that an Attacker's finding demonstrated; nil for none.
+// findingProblem is the finding under a cause that is f, or that an Attacker's finding demonstrated; nil for none.
 func findingProblem(r Report, f Finding) *Problem {
 	if r.Attack == nil {
 		return nil
 	}
-	for _, p := range append(r.allFindings(), slices.DeleteFunc(slices.Clone(r.Attack.Problems), func(p Problem) bool { return p.CauseID != "" })...) {
-		if f.Source != "attack" && slices.Contains(p.readings(), f.ID) || f.Source == "attack" && r.demonstrates(f, p) {
+	for _, p := range r.allFindings() {
+		if f.Source != "attack" && p.ID == f.ID || f.Source == "attack" && r.demonstrates(f, p) {
 			return &p
 		}
 	}
@@ -206,10 +206,10 @@ func timeline(r Report, f *Finding, p *Problem, w int) []string {
 			steps = append(steps, step(violet, "cause", text, "", w))
 		}
 		steps = append(steps, triesSteps(r, *p, w)...)
-		if l := p.ladder(); l >= 1 && l <= 5 {
+		if l := p.rung(); l <= 5 {
 			// Its number alone when a try above shows how it was reached; in words when none does.
-			text := level(r, *p)
-			if slices.ContainsFunc(r.aimed(*p), func(at Attempt) bool { return tryResult(r, at, p) == "demonstrated" }) {
+			text := level(*p)
+			if slices.ContainsFunc(r.tries(*p), func(at Attempt) bool { return tryResult(r, at, p) == "demonstrated" }) {
 				text = fmt.Sprintf("%d of 5", l) + levelRun(*p)
 			}
 			steps = append(steps, step(violet, "level", text, "", w))
@@ -235,7 +235,7 @@ func triesSteps(r Report, p Problem, w int) [][]string {
 	for _, level := range []string{"minimal", "full", "none"} {
 		what := strings.ToLower(helpWords[level])
 		tried := false
-		for _, at := range r.aimed(p) {
+		for _, at := range r.tries(p) {
 			if at.Level != level {
 				continue
 			}
@@ -256,7 +256,7 @@ func triesSteps(r Report, p Problem, w int) [][]string {
 			}
 			out = append(out, step(c, what, text, sessionName(deref(at.Episode)), w))
 		}
-		if tried || r.tried(p, level) != "-" {
+		if tried || p.tried(level) != "-" {
 			continue
 		}
 		for _, c := range p.Conditions {
@@ -396,7 +396,7 @@ func referencesTab(r Report, found []Finding, n, w int) string {
 		out = append(out, row("Episode", e, what))
 	}
 	if p := findingProblem(r, f); p != nil {
-		for _, at := range r.aimed(*p) {
+		for _, at := range r.tries(*p) {
 			if at.Episode != nil && *at.Episode != f.Claim.Episode {
 				out = append(out, row("Attempt", *at.Episode, sessionName(*at.Episode)+", "+levelWords[at.Level]))
 			}

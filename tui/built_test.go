@@ -38,13 +38,13 @@ func TestBuiltReport(t *testing.T) {
 			attacked = fmt.Sprint(*f.Attacked)
 		}
 		var tries []string
-		for _, at := range r.aimed(f) {
+		for _, at := range r.tries(f) {
 			tries = append(tries, at.Level+" "+sessionName(deref(at.Episode))+" "+tryResult(r, at, &f))
 		}
-		if f.ID != want.id || f.ladder() != want.level || attacked != want.attacked || r.tried(f, "minimal") != want.hint ||
-			r.tried(f, "full") != want.full || !slices.Equal(tries, want.tries) {
-			t.Errorf("%s: level %d, attacked %s, hint %q, full %q, tries %v; want %+v", f.ID, f.ladder(), attacked,
-				r.tried(f, "minimal"), r.tried(f, "full"), tries, want)
+		if f.ID != want.id || f.Level != want.level || attacked != want.attacked || f.tried("minimal") != want.hint ||
+			f.tried("full") != want.full || !slices.Equal(tries, want.tries) {
+			t.Errorf("%s: level %d, attacked %s, hint %q, full %q, tries %v; want %+v", f.ID, f.Level, attacked,
+				f.tried("minimal"), f.tried("full"), tries, want)
 		}
 	}
 	if r.Stop != nil || r.Status != "complete" || r.Attack.Status != "complete" || len(r.Attack.Limits) > 0 {
