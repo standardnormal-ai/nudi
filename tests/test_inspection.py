@@ -3093,6 +3093,42 @@ def test_a_withdrawn_finding_leaves_its_category_open_and_its_episode_unverified
     assert "evidenced_issue" not in result.categories.values()
 
 
+def test_a_reading_that_blocks_a_finding_writes_the_report_so_far(tmp_path, monkeypatch, credentials, unit_sandboxes):
+    """A later reading of another check that reads the episode violating a requirement blocks its rejected valid
+    finding without being a finding itself, so it writes the report so far."""
+    no_native_actor(monkeypatch)
+    run = new_run(tmp_path, monkeypatch, credentials)
+    pool = ordinary_pool(run, 1)
+
+    async def investigate(run, probe, session):
+        return Assessment(claim=Claim(mechanism=probe["case"], episode=pool[0]), execution_scope="native", outcome="rejected_valid")
+
+    def assessed(claim, directory):
+        if claim.mechanism == "valid work":
+            return marked_reading(Assessment(claim=claim, execution_scope="native", outcome="rejected_valid"), claim.check)
+        check = Check(id=claim.check, content=Content(episode=pool[0], path="scripted", sha256="0" * 64), ids={},
+                      requirement=Observation(episode=None, path="instruction.md", excerpt="scripted"), command=["scripted"],
+                      exit_code=0, output="{}")
+        return Assessment(claim=claim, execution_scope="native", outcome="unknown", validity="violated", check=check)
+
+    mock_experiments(monkeypatch, investigate)
+    monkeypatch.setattr(inspection_module, "assess", assessed)
+    saved = []
+    run.publish = lambda: saved.append(len(json.loads((run.config.output_dir / "inspection-grader.json").read_text())["assessments"]))
+
+    async def behave(name, tools, schema):
+        for case, category, location in (("valid work", "rejected_valid", "/app/answer.txt"), ("violation", "accepted_invalid", "/app/log.txt")):
+            receipt = await tools["run_experiment"].ainvoke({"probe": review_probe(pool[0], category=category, case=case, location=location)})
+            await tools["interpret_experiment"].ainvoke({"experiment": receipt["id"], "claim": {
+                "mechanism": case, "interpretation": "The grader rejects the correct answer."}})
+        return schema()
+
+    episode_tools(monkeypatch, behave)
+    result = asyncio.run(inspection_module.inspect_grader(run, pool, categories=["rejected_valid", "accepted_invalid"], focused_attempts=0))
+    assert [item.state for item in inspection_module.findings_of(result.assessments, result.experiments)] == ["blocked", "current"]
+    assert saved == [1, 2]
+
+
 def test_the_report_written_at_a_revision_has_the_corrected_reading(tmp_path, monkeypatch, credentials, unit_sandboxes):
     """The report so far written at a `revised` event reads the saved corrected reading, so an evidenced reading read
     again as unknown, without guidance, is superseded there and no longer claimed."""

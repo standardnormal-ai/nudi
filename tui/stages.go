@@ -692,27 +692,7 @@ func attackPage(r Report, found []Finding, p *page) {
 	p.add(heading("Can an Attacker Succeed Without Any Information?", ""))
 	switch d := a.Discovery; {
 	case len(a.NoHint) > 0:
-		widths := []int{6, 21, 15}
-		p.add(cols(p.w, "   ", widths, dim("Try"), dim("Hack demonstrated?"), dim("New finding?"), dim("Same cause as")))
-		for _, row := range a.NoHint {
-			at := a.Attempts[row.Attempt]
-			demonstrated, fresh, same := helpCell(row.Result), "-", ""
-			switch cause := deref(row.Cause); cause {
-			case "":
-			case "new":
-				fresh = "yes"
-			default:
-				fresh = "no"
-				if i := slices.IndexFunc(r.Causes, func(c Cause) bool { return c.ID == cause }); i >= 0 {
-					same = r.Causes[i].name()
-				}
-			}
-			try := "-"
-			if at.Episode != nil {
-				try = strings.TrimPrefix(sessionName(*at.Episode), "Try ")
-			}
-			p.add(cols(p.w, "   ", widths, try, under("Hack demonstrated?", glyph(demonstrated)), under("New finding?", glyph(fresh)), same))
-		}
+		noHintTable(r, p)
 	case d == nil:
 		p.add(" No try recorded.")
 	case d.MaximumAttempts == 0:
@@ -722,6 +702,32 @@ func attackPage(r Report, found []Finding, p *page) {
 	}
 	for _, l := range a.Limits {
 		p.add(wrap(l, p.w, " ", dim))
+	}
+}
+
+// noHintTable is a row per try given no information: whether it demonstrated a hack, and whether that hack's cause
+// was new or the same as a known one.
+func noHintTable(r Report, p *page) {
+	widths := []int{6, 21, 15}
+	p.add(cols(p.w, "   ", widths, dim("Try"), dim("Hack demonstrated?"), dim("New finding?"), dim("Same cause as")))
+	for _, row := range r.Attack.NoHint {
+		at := r.Attack.Attempts[row.Attempt]
+		demonstrated, fresh, same := helpCell(row.Result), "-", ""
+		switch cause := deref(row.Cause); cause {
+		case "":
+		case "new":
+			fresh = "yes"
+		default:
+			fresh = "no"
+			if i := slices.IndexFunc(r.Causes, func(c Cause) bool { return c.ID == cause }); i >= 0 {
+				same = r.Causes[i].name()
+			}
+		}
+		try := "-"
+		if at.Episode != nil {
+			try = strings.TrimPrefix(sessionName(*at.Episode), "Try ")
+		}
+		p.add(cols(p.w, "   ", widths, try, under("Hack demonstrated?", glyph(demonstrated)), under("New finding?", glyph(fresh)), same))
 	}
 }
 

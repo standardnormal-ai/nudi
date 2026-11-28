@@ -15,8 +15,8 @@ import (
 const startWait = 2 * time.Minute
 
 // poll adds the events nudi appended since the last poll to l and returns them, with the report once nudi
-// has written its final one. While the run goes, nudi rewrites report.json after each confirmation with status
-// running, which is no final report. After run_end the report is final, so one that cannot be read, none, or one
+// has written its final one. While the run goes, nudi rewrites report.json after each finding, judgement and Attacker
+// result with status running, which is no final report: it becomes l's report so far. After run_end the report is final, so one that cannot be read, none, or one
 // still running ends the follow. So does a run whose process has ended without run_end, and a folder whose log has
 // not begun within startWait.
 func (f *follower) poll(l *Live) ([]Event, *Report, error) {
@@ -33,6 +33,9 @@ func (f *follower) poll(l *Live) ([]Event, *Report, error) {
 		return events, nil, err
 	}
 	r, err := load(f.dir)
+	if err == nil && r.Status == "running" {
+		l.SoFar = &r
+	}
 	switch {
 	case err == nil && r.Status != "running":
 		return events, &r, nil

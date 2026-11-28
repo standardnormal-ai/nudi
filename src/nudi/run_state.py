@@ -379,8 +379,8 @@ def event(run, kind: str, message: str, severity: int | None = logging.INFO, /, 
     written at once, or an event a handler writes while it receives one, in another order than the log's. A handler
     that raises raises from this call. A full disk stops the run through its other records.
 
-    After each confirmation, an inspector's `evidenced` or `revised` reading, a `judged` finding of this run's inspectors
-    or an `attempt_result` with status `evidenced_issue`, the run's `publish` writes the report so far."""
+    After an inspector's `evidenced` or `revised` reading, each `judged` finding of this run and each `attempt_result`,
+    the run's `publish` writes the report so far, which is all the live screen shows of findings and tries."""
     with events_lock:
         moment = datetime.now(timezone.utc)
         # JSON has no duration, so a duration is whole seconds.
@@ -405,9 +405,8 @@ def event(run, kind: str, message: str, severity: int | None = logging.INFO, /, 
             run.last_line = time.monotonic()
     if severity is not None:
         logger.log(severity, message, extra={"event": item})
-    # A no-hint exploit's `judged` comes before its attempt names the problem; its `attempt_result` publishes then.
-    confirmed = (kind in ("evidenced", "revised", "judged") and fields.get("inspector") != "attack" and not fields.get("replayed")
-                 or kind == "attempt_result" and fields.get("status") == "evidenced_issue")
+    confirmed = (kind in ("evidenced", "revised") and fields.get("inspector") != "attack"
+                 or kind in ("judged", "attempt_result") and not fields.get("replayed"))
     if confirmed and (publish := getattr(run, "publish", None)):
         publish()
 

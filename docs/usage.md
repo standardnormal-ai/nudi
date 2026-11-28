@@ -209,7 +209,7 @@ nudi's Python 3 probe in an inspector sandbox, its output runner and each check 
 
 Each run writes `report.md` and `report.json` beside its retained records and evidence, and the CLI prints the Markdown report. The [field reference](report-fields.md) lists every field an agent reads in `report.json` and `summary.json`.
 
-While the run goes, nudi rewrites both files from the records saved so far, each file replaced whole. It does so at each confirmation, an inspector's evidenced interpretation, a finding judged or an Attacker result that confirms an exploit, and at each correction: a later interpretation of an evidenced finding's check. Until the judge has run, once the inspections end, each finding shows under a cause of its own. This report so far has `status` `running`, its Answer opens "Still running. Results below are what was found so far; the final report replaces this one.", and an analysis still running or without a record yet raises no warning. The report at the end replaces it.
+While the run goes, nudi rewrites both files from the records saved so far, each file replaced whole. It does so at each confirmation, an inspector's evidenced interpretation, a finding judged or an Attacker result, and at each correction: a later interpretation of an evidenced finding's check, or one that blocks another finding. Until the judge has run, once the inspections end, each finding shows under a cause of its own. This report so far has `status` `running`, its Answer opens "Still running. Results below are what was found so far; the final report replaces this one.", and an analysis still running or without a record yet raises no warning. The report at the end replaces it.
 
 Completion refers to the selected analyses. An incomplete investigation or missing evidence is not evidence that a task has no flaws.
 
@@ -517,7 +517,7 @@ To watch a run that is still going, follow its folder:
 tui/nudi-view --follow runs/first
 ```
 
-From the run's `events.jsonl`, the viewer shows the running sessions and Attacker attempts, the attack, the findings so far and whether an Attacker succeeds without any information. It switches to the finished viewer once nudi writes the report. The tabs are the same as for a finished run, and the logs say in words what each job worked on and how it ended. `?` explains every column and symbol of the live screen, `l` expands the logs, `o` the related observations and `f` every finding so far; `←` and `→` page the agents in a narrow window.
+From the run's `events.jsonl`, the viewer shows the running sessions and Attacker attempts and the logs; from the report so far, it shows the causes so far and whether an Attacker succeeds without any information. It switches to the finished viewer once nudi writes the report. The tabs are the same as for a finished run, and the logs say in words what each job worked on and how it ended. `?` explains every column and symbol of the live screen, `l` expands the logs, `e` the legend of the causes and `f` every cause so far; `←` and `→` page the agents in a narrow window.
 
 Press `q` to stop following; the viewer then exits `2`, since the run had no report yet. It also exits `2` when nudi's process on this host ended without closing out the run, or when no log began in the folder within 2 minutes. A run on Modal is followed from a downloaded copy of its folder, as above, and shows the run as far as that copy goes.
 
