@@ -1529,3 +1529,22 @@ func TestAttackLimitsShow(t *testing.T) {
 		t.Errorf("attack limits missing:\n%s", s)
 	}
 }
+
+// A run that did not select the attack has no attack work left, though its findings have causes.
+func TestWorkLeftWithoutTheAttack(t *testing.T) {
+	_, r := edited(t, "full", func(raw map[string]any) {
+		raw["attack"] = nil
+		delete(raw["analyses"].(map[string]any), "attack")
+		delete(raw["unfinished"].(map[string]any), "attack")
+		raw["unresolved"] = slices.DeleteFunc(raw["unresolved"].([]any), func(a any) bool { return a == "attack" })
+		raw["warnings"] = slices.DeleteFunc(raw["warnings"].([]any), func(w any) bool { return strings.HasPrefix(w.(string), "attack") })
+	})
+	if len(r.Causes) == 0 {
+		t.Fatal("no causes")
+	}
+	for _, row := range workLeft(r, r.findings()) {
+		if row[0] == "Attack" {
+			t.Errorf("attack row: %q", row)
+		}
+	}
+}

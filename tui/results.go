@@ -1046,7 +1046,7 @@ func workLeft(r Report, found []Finding) [][3]string {
 			}
 		}
 	}
-	if r.Attack == nil {
+	if _, selected := r.Analyses["attack"]; r.Attack == nil || !selected { // a run without the attack has no attack work
 		return append(out, warningRows(r, out)...)
 	}
 	if r.Attack.Problems != nil {
