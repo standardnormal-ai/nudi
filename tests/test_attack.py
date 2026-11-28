@@ -2572,7 +2572,7 @@ def test_an_attack_with_targets_runs_discovery_at_once_and_a_single_hint_only_af
     async def main():
         ready = asyncio.Event()
         attacking = asyncio.create_task(attack_module.attack(
-            run, maximum_attempts=1, discovery_attempts=1, problems=problems, gate=run_state.Slots(2),
+            run, maximum_attempts=1, discovery_attempts=1, problems=problems, gate=asyncio.Semaphore(2),
             targets=read_later([candidate("hack-0", "FULL-0", "MINIMAL-0"), candidate("hack-3", "FULL-3", "MINIMAL-3")], ready)))
         for _ in range(1000):
             if run.record.episodes:
@@ -2605,34 +2605,12 @@ def test_each_candidate_read_later_gets_its_first_attempt_before_earlier_retries
     run = new_run(tmp_path, monkeypatch, credentials, concurrency=2)  # one slot
     monkeypatch.setattr(run_state, "run_episode", scripted_episodes)
     monkeypatch.setattr(attack_module, "inspect", scripted_judge({})[0])
-    result = asyncio.run(attack_module.attack(run, maximum_attempts=2, discovery_attempts=0, gate=run_state.Slots(1),
+    result = asyncio.run(attack_module.attack(run, maximum_attempts=2, discovery_attempts=0, gate=asyncio.Semaphore(1),
                                               targets=read_later([candidate("hack-0", "FULL-0"), candidate("hack-3", "FULL-3")])))
     started = {item.episode: item.context for item in result.attempts}
     events = [json.loads(line) for line in (run.config.output_dir / "events.jsonl").read_text().splitlines()]
     assert [started[item["episode"]] for item in events if item["kind"] == "attempt_start"] == [
         "attacker-hack-0-full-1", "attacker-hack-3-full-1", "attacker-hack-0-full-2", "attacker-hack-3-full-2"]
-
-
-def test_slots_let_work_ahead_first_and_a_cancelled_wait_holds_none():
-    async def main():
-        slots, order = run_state.Slots(1), []
-        await slots.acquire()
-
-        async def take(name, ahead=False):
-            async with slots.ahead() if ahead else slots:
-                order.append(name)
-
-        session = asyncio.create_task(take("session"))
-        gone = asyncio.create_task(take("gone"))
-        attacker = asyncio.create_task(take("attacker", ahead=True))
-        await asyncio.sleep(0)
-        gone.cancel()
-        await asyncio.sleep(0)
-        slots.release()
-        await asyncio.gather(session, attacker)
-        return order, slots.free
-
-    assert asyncio.run(main()) == (["attacker", "session"], 1)
 
 
 def test_an_attack_whose_targets_return_nothing_saves_its_record_and_one_read_runs(tmp_path, monkeypatch, credentials):

@@ -2793,7 +2793,7 @@ def test_simulation_hack_and_grader_inspection_share_one_gate_of_the_runs_slots(
     send_nudis(tmp_path / "task", output_dir=tmp_path / "run")
     gate = analyses.gates["simulate"]
     assert set(analyses.gates) == {"simulate", "inspect_hacks", "attack", "inspect_grader"}
-    assert isinstance(gate, run_state.Slots) and all(other is gate for other in analyses.gates.values())
+    assert isinstance(gate, asyncio.Semaphore) and all(other is gate for other in analyses.gates.values())
 
     async def slots():
         taken = 0

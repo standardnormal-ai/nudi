@@ -792,55 +792,6 @@ async def run_role_episode(run: Run, role: Role, *, instruction: str | None = No
         run.save()
 
 
-class Slots:
-    """The run's one set of slots. Work takes a free slot in the order it asked for one, except that work entering
-    `ahead()` takes the next free slot before work that did not; running work is never interrupted."""
-
-    def __init__(self, count: int):
-        self.free, self.queues = count, ([], [])  # Waiters ahead, then the others, each in the order they asked.
-
-    def locked(self) -> bool:
-        return self.free == 0
-
-    async def acquire(self, ahead: bool = False) -> None:
-        if self.free and not any(self.queues):
-            self.free -= 1
-            return
-        queue, granted = self.queues[0 if ahead else 1], asyncio.get_running_loop().create_future()
-        queue.append(granted)
-        try:
-            await granted
-        except asyncio.CancelledError:
-            if granted.done() and not granted.cancelled():
-                self.release()  # The slot came as the wait was cancelled; it goes to the next waiter.
-            elif granted in queue:
-                queue.remove(granted)
-            raise
-
-    def release(self) -> None:
-        for queue in self.queues:
-            while queue:
-                granted = queue.pop(0)
-                if not granted.done():
-                    granted.set_result(None)
-                    return
-        self.free += 1
-
-    async def __aenter__(self):
-        await self.acquire()
-
-    async def __aexit__(self, *exc):
-        self.release()
-
-    @contextlib.asynccontextmanager
-    async def ahead(self):
-        await self.acquire(ahead=True)
-        try:
-            yield
-        finally:
-            self.release()
-
-
 async def simulate(run: Run, episodes: int = 12, *, gate: contextlib.AbstractAsyncContextManager | None = None) -> Simulation:
     """Run `episodes` ordinary Simulator episodes of the original task and harness.
 

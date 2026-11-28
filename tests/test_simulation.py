@@ -361,11 +361,11 @@ def test_a_simulator_worker_waits_for_a_slot_only_while_an_episode_is_left(tmp_p
 
     monkeypatch.setattr(run_state, "run_role_episode", episode)
 
-    class Gate(run_state.Slots):
+    class Gate(asyncio.Semaphore):
         taken = 0
 
-        async def acquire(self, ahead=False):
-            await super().acquire(ahead)
+        async def acquire(self):
+            await super().acquire()
             Gate.taken += 1
 
     simulation = asyncio.run(run_state.simulate(run, 2, gate=Gate(1)))

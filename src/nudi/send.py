@@ -38,7 +38,7 @@ from nudi.inspection import InspectionResult, at_once, evidenced, finding_view, 
 from nudi.episode import UnsupportedTask, check_backend, check_output, select_path, tree_digest
 from nudi.records import (DEFAULT_MODELS, Assessment, DiskFull, EnvironmentUnavailable, RunConfig, RunRecord, SandboxResult,
                           private_dir, write_private)
-from nudi.run_state import (ORIGINAL_BEHAVIOR, BackendUnavailable, CapacityError, Slots, declared_requirements, elapsed, environment, event, events_lock,
+from nudi.run_state import (ORIGINAL_BEHAVIOR, BackendUnavailable, CapacityError, declared_requirements, elapsed, environment, event, events_lock,
                             simulate, start_run)
 
 Analysis = Literal["full", "simulation", "hacking"]
@@ -467,7 +467,7 @@ async def run_analyses(run, settings: AnalysisConfig, selected, results: dict) -
     # compared with.
     causes, sentenced = [], []
     # One set of slots for the run: each Simulator episode, inspector session and Attacker attempt holds one.
-    gate = Slots(at_once(run))
+    gate = asyncio.Semaphore(at_once(run))
 
     def opened(problem: Problem, sentence: bool) -> None:
         causes.append(Cause(id=f"C{len(causes) + 1}", cause=problem.cause, problems=[problem.id]))
