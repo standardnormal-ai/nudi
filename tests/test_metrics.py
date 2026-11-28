@@ -371,7 +371,7 @@ def test_each_reward_key_is_flagged_separately_and_components_say_so(tmp_path):
     rewards = single.report()["ordinary"]["groups"][0]["rewards"]
     assert [flag["flag"] for flag in rewards["passed"]["flags"]] == ["low_minority"]
     assert "component" not in rewards["passed"]["flags"][0]["text"]
-    assert rewards["reward"]["flags"] == [] and "'reward': 0 usable rewards" in rewards["reward"]["flags_not_evaluated"]
+    assert list(rewards) == ["passed"]
 
 
 def test_flags_change_no_status_exit_code_label_or_rate(tmp_path, monkeypatch):

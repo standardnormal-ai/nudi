@@ -2263,6 +2263,16 @@ def test_each_ordinary_group_keeps_every_episode_reward_with_null_for_a_value_th
     assert group["episode_rewards"] == {one: {"reward": 1.0}, other: {"reward": None, "tests": 0.5}}
 
 
+def test_a_single_reward_key_of_another_name_is_the_only_summary_and_no_reward_is_missing(tmp_path):
+    run = RunDir(tmp_path)
+    run.episode(rewards={"score": 1.0})
+    run.episode(rewards={"score": 0.0})
+    result = run.report()
+    (group,) = result["ordinary"]["groups"]
+    assert list(group["rewards"]) == ["score"]
+    assert not [warning for warning in result["warnings"] if "no usable reward" in warning]
+
+
 def test_a_replaced_experiment_is_read_through_its_replacement_as_open_reads_it():
     """An experiment a later one names in `replaces` is superseded by that one's reading, so it is no current finding
     and no suspected exploit; without the replacement both stay current."""

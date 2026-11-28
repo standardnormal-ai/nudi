@@ -521,7 +521,7 @@ def ordinary(record: RunRecord, results: dict, warnings: list[str], notes: list[
     for key, names in groups.items():
         config = json.loads(key)
         rewards = {reward: summarize(reward, names, results)
-                   for reward in sorted({"reward", *(item for name in names for item in results[name].rewards)})}
+                   for reward in sorted({item for name in names for item in results[name].rewards} or {"reward"})}
         for reward, summary in rewards.items():
             label, excluded = f"{config['model']} {reward}", summary["missing"] + summary["invalid"]
             if excluded:
