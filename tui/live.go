@@ -458,7 +458,7 @@ func (l *Live) logWords(e Event) string {
 		if e.New {
 			return "New cause" + id + ": " + e.Cause
 		}
-		cause := cmp.Or(e.Cause, l.cause(e.CauseID))
+		cause := cmp.Or(l.cause(e.CauseID), e.Cause) // the known cause's sentence, not the finding's own
 		switch {
 		case cause == "":
 			return ""

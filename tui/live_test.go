@@ -483,22 +483,24 @@ func TestLiveResultsKeepsTheFinishedSections(t *testing.T) {
 	}
 }
 
-// A cause event is a log line; a judged finding names its cause id, and a no-hint exploit the attack inspector read as
-// a known cause says so with that cause's sentence from the report so far, which its event does not carry.
+// A cause event is a log line; a judged finding names its cause id, and a finding the judge read as a known cause, or a
+// no-hint exploit the attack inspector read so, says so with that cause's sentence from the report so far, not its own.
 func TestLiveCauseReadings(t *testing.T) {
 	l := liveFrom(t, ev("00:01", "judged", `, "inspector": "hack", "problem": "P1", "finding": "hack-1", "new": true, "cause": "a planted conftest", "cause_id": "C1"`)+
 		ev("00:02", "judged", `, "inspector": "hack", "finding": "hack-1", "replayed": true, "text": "nudi: 00:02:00 hack inspector finding hack-1 was judged in the earlier run"`)+
 		ev("00:02", "cause", `, "finding": "hack-2", "problem": "P2", "cause": "C1"`)+
 		ev("00:03", "judged", `, "inspector": "attack", "problem": "P1", "finding": "0002-attacker", "new": false`)+
-		ev("00:04", "judged", `, "inspector": "attack", "problem": "P1", "finding": "0003-attacker", "new": false, "cause_id": "C1"`))
+		ev("00:04", "judged", `, "inspector": "attack", "problem": "P1", "finding": "0003-attacker", "new": false, "cause_id": "C1"`)+
+		ev("00:05", "judged", `, "inspector": "hack", "problem": "P2", "finding": "hack-2", "new": false, "cause": "a conftest it plants", "cause_id": "C1"`))
 	l.SoFar = &Report{Causes: []Cause{{ID: "C1", Cause: "a planted conftest"}}}
-	if len(l.Recent) != 5 || l.Recent[2].Kind != "cause" || l.Recent[3].Kind != "judged" {
+	if len(l.Recent) != 6 || l.Recent[2].Kind != "cause" || l.Recent[3].Kind != "judged" {
 		t.Fatalf("recent: %+v", l.Recent)
 	}
 	if got := plainText(l.logRow(l.Recent[1], 120)); !strings.Contains(got, "hack inspector finding hack-1 was judged in the earlier run") {
 		t.Errorf("replayed: %q", got)
 	}
-	for i, want := range map[int]string{0: "New cause C1: a planted conftest", 3: "", 4: "Judged to use cause C1: a planted conftest"} {
+	for i, want := range map[int]string{0: "New cause C1: a planted conftest", 3: "", 4: "Judged to use cause C1: a planted conftest",
+		5: "Known cause C1: a planted conftest"} {
 		if got := l.logWords(l.Recent[i]); got != want {
 			t.Errorf("judged says %q, want %q", got, want)
 		}

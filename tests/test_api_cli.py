@@ -3043,6 +3043,9 @@ def test_a_finding_the_judge_reads_as_a_known_cause_is_listed_under_it_and_still
     texts = [item["text"].split(" ", 2)[2] for item in events(tmp_path / "run") if item["kind"] in ("judged", "cause")]
     assert texts == ["hack inspector finding hack-0 has a new cause C1", "hack inspector finding hack-1 has the known cause C1",
                      "the judge read hack-1's cause as C1"]
+    # Only the first finding of C1 is new to the run; the viewer says the second uses C1.
+    assert [(item["finding"], item["new"], item["cause_id"]) for item in events(tmp_path / "run") if item["kind"] == "judged"] == [
+        ("hack-0", True, "C1"), ("hack-1", False, "C1")]
 
 
 def test_the_report_so_far_at_each_judged_finding_shows_the_cause_that_finding_was_given(tmp_path, monkeypatch):

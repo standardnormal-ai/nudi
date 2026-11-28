@@ -476,12 +476,12 @@ async def run_analyses(run, settings: AnalysisConfig, selected, results: dict) -
             sentenced.append(causes[-1])
 
     def judged(inspector: str, problem: Problem, same: Cause | None = None) -> None:
-        """The `judged` event of a finding that makes a new problem, by its cause: a new one, or the known one the judge
-        read it as, which the `cause` event after it says."""
+        """The `judged` event of a finding that makes a new problem, by its cause: a new one (`new`), or the known one the
+        judge read it as, which the `cause` event after it says."""
         cause = same or next(cause for cause in causes if problem.id in cause.problems)
         finding = problem.members[0]
         event(run, "judged", f"{inspector} inspector finding {finding} has {'the known' if same else 'a new'} cause {cause.id}",
-              None if same else logging.INFO, inspector=inspector, finding=finding, problem=problem.id, new=True, cause=problem.cause,
+              None if same else logging.INFO, inspector=inspector, finding=finding, problem=problem.id, new=same is None, cause=problem.cause,
               cause_id=cause.id)
 
     def read_cause(attempt, assessment: Assessment, case: dict) -> str:
