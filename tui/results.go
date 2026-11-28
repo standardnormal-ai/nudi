@@ -236,6 +236,8 @@ func endingParts(r Report) (string, []string) {
 		}
 	case r.Status == "time_limit":
 		head, notes = amber.Render("Stopped at the time limit"), []string{verdict, stopWords["time_limit"][1]}
+	case r.Status == "running": // the report so far, opened without --follow
+		head, notes = amber.Render("Still running"), []string{verdict}
 	default:
 		head, notes = amber.Render("Stopped"), []string{verdict}
 	}

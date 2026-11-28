@@ -188,6 +188,22 @@ func TestWidthSweep(t *testing.T) {
 	}
 }
 
+// A report the run writes while it goes on, opened without --follow, says on Results and in the plain output that the
+// run is still running, never that it stopped.
+func TestARunningReportSaysTheRunIsStillRunning(t *testing.T) {
+	dir := writeReport(t, `{"status": "running", "answer": ["Still running. Results below are what was found so far; the final report replaces this one.", "x"]}`)
+	r, err := load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, out, _ := run(dir)
+	for _, s := range []string{plainText(strings.Join(ending(r, r.findings(), 100), "\n")), out} {
+		if !strings.Contains(s, "Still running\n") || strings.Contains(s, "Stopped") {
+			t.Errorf("a running report:\n%s", s)
+		}
+	}
+}
+
 // A run stopped after a phase failed headlines the stop, with its reason, and keeps the phase's error as a note,
 // on Results and in the plain output.
 func TestStopAfterAPhaseErrorHeadlinesTheStop(t *testing.T) {
