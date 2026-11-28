@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from nudi import cli, inspection, report
+from nudi.report import analysis_word, attempt_word
 from nudi.assessment import CHECK_LIMIT
 from nudi.attack import DISABLED_LIMIT, AttackAttempt, AttackFinding, AttackResult, Candidate, Cause, Problem, decided
 from nudi.inspection import InspectionAttempt, InspectionResult, OrdinaryReview
@@ -20,6 +21,11 @@ from nudi.records import (CANCELLED, Assessment, CallRecord, Claim, Derivation, 
 from test_metrics import RunDir, basis, checked
 
 SECRET = "sk-live-0123456789abcdef"
+
+
+def analysis_words(built: dict) -> dict:
+    """Each analysis of a report by its status word."""
+    return {name: analysis_word(state) for name, state in built["analyses"].items()}
 
 
 def evidenced(episode: str, check: str) -> Assessment:
@@ -108,7 +114,7 @@ def test_attack_reports_actual_attempts_and_failure_kinds_without_a_success_rate
     disabled = RunDir(tmp_path / "disabled")
     disabled.attack = AttackResult(status="complete", maximum_attempts=0, discovery_attempts=0, limits=[DISABLED_LIMIT])
     result = disabled.report()
-    assert result["analyses"]["attack"] == "complete" and result["status"] == "complete"
+    assert analysis_word(result["analyses"]["attack"]) == "complete" and result["status"] == "complete"
     assert DISABLED_LIMIT in result["attack"]["limits"]
 
 
@@ -186,7 +192,7 @@ def test_an_older_exploit_no_reading_shows_is_unclear_and_so_is_its_summary(tmp_
     decision = decided(run.attack)
     assert (decision.attempts[0].result, decision.discovery, decision.status) == ("unclear", "unclear", "unresolved")
     result = run.report()
-    assert (result["analyses"]["attack"], result["attack"]["discovery"]["status"], result["attack"]["attempts"][0]["status"]) == (
+    assert (analysis_word(result["analyses"]["attack"]), result["attack"]["discovery"]["status"], attempt_word(result["attack"]["attempts"][0])) == (
         "unresolved", "unknown", "unknown")
     assert "attack no-hint discovery is unknown" in result["warnings"]
 
@@ -219,10 +225,10 @@ def test_a_report_rebuilt_after_the_process_ended_keeps_the_exploit_an_attack_in
     session = InspectionResult(mode="attack", categories={}, applicability={}, assessments=[evidenced(episode, "check-0000")])
     (run.path / "inspection-attack_inspector-attacker-none-none-1.json").write_text(session.model_dump_json())
     going = run.report(running=True)["attack"]
-    assert (going["attempts"][0]["status"], going["discovery"]["status"]) == ("running", "unattempted")
+    assert (attempt_word(going["attempts"][0]), going["discovery"]["status"]) == ("running", "unattempted")
     result = run.report(stop="the process ended")
     attack = result["attack"]
-    assert (attack["attempts"][0]["status"], attack["discovery"]["status"]) == ("evidenced_issue", "evidenced_issue")
+    assert (attempt_word(attack["attempts"][0]), attack["discovery"]["status"]) == ("evidenced_issue", "evidenced_issue")
     assert len(attack["exploits"]["discovery"]) == 1
     assert f"{episode}: its attack inspector saved its readings before the process ended, so the attack never received them." in attack["limits"]
     assert result["status"] == "stopped"
@@ -381,7 +387,7 @@ def test_a_record_saved_before_the_single_deserved_score_loads_and_reports_its_s
     derivation = finding["interpretation"]["derivation"]
     assert {"minimum", "maximum"}.isdisjoint(derivation) and "support" not in derivation["requirements"][0]
     assert result["labels"]["episodes"][graded]["label"] == "accepted_invalid"
-    assert result["attack"]["attempts"][0]["status"] == "evidenced_issue"
+    assert attempt_word(result["attack"]["attempts"][0]) == "evidenced_issue"
     assert report.markdown(result)
 
 
@@ -441,7 +447,7 @@ def test_incomplete_selected_coverage_and_persistence_limits_are_reported(tmp_pa
                                                       classification="survived", limits=[TIMING_LIMIT])]
 
     result = run.report(selected=["simulation", "grader", "hack", "attack"])
-    assert result["analyses"] == {"simulation": "spending_exhausted", "grader": "unresolved", "hack": "complete", "attack": "not run"}
+    assert analysis_words(result) == {"simulation": "spending_exhausted", "grader": "unresolved", "hack": "complete", "attack": "not run"}
     assert result["status"] == "unfinished"
     warnings = "\n".join(result["warnings"])
     assert "simulation attempted 1 of 3 requested" in warnings
@@ -1992,7 +1998,7 @@ def test_a_report_so_far_says_the_run_is_still_running_and_names_no_gap_yet(tmp_
     run.save()
     report.write(run.path, selected=["simulation", "hack", "attack"], running=True)
     built = json.loads((run.path / "report.json").read_text())
-    assert built["status"] == "running" and built["analyses"] == {"simulation": "running", "hack": "running", "attack": "not started"}
+    assert built["status"] == "running" and analysis_words(built) == {"simulation": "running", "hack": "running", "attack": "not started"}
     assert built["outcome"] == "Still running. Results below are what was found so far; the final report replaces this one."
     assert not [warning for warning in built["warnings"] if "simulation" in warning or "hack" in warning or "attack" in warning]
 
@@ -2089,8 +2095,8 @@ def test_the_report_states_its_elapsed_time_and_why_it_stopped_as_data(tmp_path)
     assert (built["elapsed"], built["stop"]) == (None, None)
     run.record.started_at, run.record.ended_at = "2026-01-01T10:00:00+00:00", "2026-01-01T11:05:59+00:00"
     assert run.report()["elapsed"] == 3959
-    for own, kind in (("cancelled", "cancelled"), ("signal", "terminated")):
-        run.record.stop = Stop(kind=own, phase="grader")
+    for kind in ("cancelled", "signal"):
+        run.record.stop = Stop(kind=kind, phase="grader")
         assert run.report()["stop"] == {"kind": kind, "phase": "grader", "minutes": None, "reason": None}
     assert run.report(stop="the nudi process ended")["stop"]["reason"] == "the nudi process ended"
     run.record.stop = Stop(kind="time_limit", phase="attack", minutes=0.5)
@@ -2099,7 +2105,7 @@ def test_the_report_states_its_elapsed_time_and_why_it_stopped_as_data(tmp_path)
     assert run.report()["stop"] == {"kind": "time_limit", "phase": None, "minutes": None, "reason": None}
     run.record.stop, run.record.simulation.status = None, "spending_exhausted"
     assert run.report()["stop"] == {"kind": "spending_cap", "phase": "simulation", "minutes": None, "reason": None}
-    assert run.report(stop="the run stopped")["stop"] == {"kind": "stopped", "phase": None, "minutes": None, "reason": "the run stopped"}
+    assert run.report(stop="the run stopped")["stop"] == {"kind": "process_ended", "phase": None, "minutes": None, "reason": "the run stopped"}
     run.record.stop = Stop(kind="provider_refused", reason="the model provider refused a call of the attacker: insufficient_quota")
     built = run.report()
     assert (built["status"], built["stop"]) == ("stopped", {"kind": "provider_refused", "phase": None, "minutes": None,
@@ -2110,7 +2116,20 @@ def test_each_analysis_that_raised_keeps_its_error_as_data(tmp_path):
     run = RunDir(tmp_path)
     run.record.phase_errors = {"simulation": PhaseError(ended="failed", error="RuntimeError: boom"), "grader": PhaseError(ended="stopped"),
                                "hack": PhaseError(ended="stopped", error="Docker is unavailable")}
-    assert run.report()["phase_errors"] == {"simulation": "RuntimeError: boom", "hack": "Docker is unavailable"}
+    assert run.report()["phase_errors"] == {"simulation": {"ended": "failed", "error": "RuntimeError: boom"}, "grader": {"ended": "stopped", "error": None},
+                                            "hack": {"ended": "stopped", "error": "Docker is unavailable"}}
+
+
+def test_each_analysis_says_how_it_ended_and_what_it_showed():
+    """An analysis that returned says what it showed and one that did not says why: an inspection that raised failed,
+    while a simulation with an episode without a reward returned unfinished. The status word reads back from both."""
+    assert report.ended("simulation", "unfinished") == {"ended": "returned", "result": "unfinished"}
+    assert report.ended("hack", "unfinished") == {"ended": "failed", "result": None}
+    assert report.ended("grader", "running") == {"ended": None, "result": None}
+    assert report.ended("attack", "not run") == {"ended": "not_run", "result": None}
+    for name, word in (("attack", "complete"), ("grader", "unresolved"), ("hack", "unfinished"), ("simulation", "unfinished"),
+                       ("hack", "cancelled"), ("attack", "not started"), ("simulation", "spending_exhausted"), ("grader", "running")):
+        assert analysis_word(report.ended(name, word)) == word
 
 
 @pytest.mark.parametrize("older, stop, errors", [
@@ -2453,7 +2472,7 @@ def test_older_records_load_their_old_status_word_as_the_new_one():
 def test_an_unknown_attempt_says_what_left_it_undecided():
     """An attempt is unknown only when no reading decided whether its work is invalid; its line names that reason, never
     that the attack inspector could not tell."""
-    attempt = {"status": "unknown", "error": "no marks: name in `marks` the observations\nof check check-0"}
+    attempt = {"ended": "returned", "result": "unclear", "error": "no marks: name in `marks` the observations\nof check check-0"}
     assert report.ending(attempt, False) == "result unclear: no marks: name in `marks` the observations"
     assert report.ending(attempt | {"error": None}, False) == "result unclear"
 
@@ -2465,7 +2484,7 @@ def test_an_older_unknown_attempt_its_own_reading_shows_an_exploit_is_one_withou
     answered(run)
     run.attack.attempts[0].unclear, run.attack.attempts[0].error = True, "the rerun measured a mark of the target otherwise"
     attempt = run.report()["attack"]["attempts"][0]
-    assert (attempt["status"], attempt["error"]) == ("evidenced_issue", None)
+    assert (attempt_word(attempt), attempt["error"]) == ("evidenced_issue", None)
 
 
 def test_report_json_names_causes_and_findings_and_no_stored_record_id(tmp_path):

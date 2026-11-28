@@ -22,7 +22,7 @@ type Report struct {
 	SchemaVersion int                    `json:"schema_version"` // 5; load refuses an older report
 	Status        string                 `json:"status"`
 	Answer        []string               `json:"answer"`
-	Analyses      map[string]string      `json:"analyses"`
+	Analyses      map[string]Analysis    `json:"analyses"`
 	Configuration Configuration          `json:"configuration"`
 	Ordinary      *Ordinary              `json:"ordinary"`
 	Labels        *Labels                `json:"labels"`
@@ -34,15 +34,15 @@ type Report struct {
 	} `json:"other_episodes"`
 	Warnings []string `json:"warnings"`
 
-	Unfinished  map[string]string   `json:"unfinished"`   // each step that did not run to its end, by its status
-	Unresolved  []string            `json:"unresolved"`   // each step that ran to its end with evidence left unresolved
-	Elapsed     *float64            `json:"elapsed"`      // the run's seconds, also null when a time was not recorded
-	Stop        *Stop               `json:"stop"`         // nil for a run that ended on its own
-	PhaseErrors map[string]string   `json:"phase_errors"` // the error each analysis raised
-	Ungrouped   []string            `json:"ungrouped"`    // evidenced inspector findings no problem holds
-	Causes      []Cause             `json:"causes"`
-	Abandoned   []Abandoned         `json:"abandoned"` // the readings and leads no cause counts
-	Lost        map[string][]string `json:"lost"`      // each step's work that failed to execute, also when recovered
+	Unfinished  map[string]string     `json:"unfinished"`   // each step that did not run to its end, by its status
+	Unresolved  []string              `json:"unresolved"`   // each step that ran to its end with evidence left unresolved
+	Elapsed     *float64              `json:"elapsed"`      // the run's seconds, also null when a time was not recorded
+	Stop        *Stop                 `json:"stop"`         // nil for a run that ended on its own
+	PhaseErrors map[string]PhaseError `json:"phase_errors"` // each analysis that did not run to its end
+	Ungrouped   []string              `json:"ungrouped"`    // evidenced inspector findings no problem holds
+	Causes      []Cause               `json:"causes"`
+	Abandoned   []Abandoned           `json:"abandoned"` // the readings and leads no cause counts
+	Lost        map[string][]string   `json:"lost"`      // each step's work that failed to execute, also when recovered
 	Copies      []struct {
 		Error *string `json:"error"` // set when the evidence copy could not be made
 	} `json:"copies"`
@@ -81,8 +81,38 @@ type Abandoned struct {
 func (c Cause) name() string { return fmt.Sprintf("Cause %d", c.N) }
 
 // Stop is why a run stopped before its end.
+// Analysis is how one analysis ended and, when it returned, what it showed.
+type Analysis struct {
+	Ended  *string `json:"ended"`  // returned, or why it did not return; null while it runs
+	Result *string `json:"result"` // when it returned: complete, unresolved or unfinished
+}
+
+// word is the analysis's status in one word, as the screens name it.
+func (a Analysis) word() string {
+	switch e := deref(a.Ended); e {
+	case "returned":
+		return deref(a.Result)
+	case "":
+		return "running"
+	case "failed":
+		return "unfinished"
+	case "not_run":
+		return "not run"
+	case "not_started":
+		return "not started"
+	default:
+		return e
+	}
+}
+
+// PhaseError is an analysis that raised an error or was stopped before its end.
+type PhaseError struct {
+	Ended string `json:"ended"` // failed or stopped
+	Error string `json:"error"` // empty when it has none
+}
+
 type Stop struct {
-	Kind    string   `json:"kind"`    // cancelled, terminated, time_limit, spending_cap, provider_refused or stopped
+	Kind    string   `json:"kind"`    // cancelled, signal, time_limit, spending_cap, provider_refused or process_ended
 	Phase   string   `json:"phase"`   // the analysis it stopped, when known
 	Minutes *float64 `json:"minutes"` // the time limit, when known
 	Reason  string   `json:"reason"`  // why nudi report wrote the report of a run that did not close out, or the provider's refusal
@@ -481,13 +511,18 @@ func load(dir string) (Report, error) {
 	if b, err = json.Marshal(clean(raw)); err != nil {
 		return Report{}, err
 	}
+	var version struct {
+		SchemaVersion int `json:"schema_version"`
+	}
+	// An older report's fields have other shapes, so its version is read first.
+	if err := json.Unmarshal(b, &version); err == nil && version.SchemaVersion < 5 {
+		return Report{}, fmt.Errorf("%s was written by an older nudi; rebuild it with `nudi report %s`. A report without its records opens with the nudi version that wrote it", path, shown(dir))
+	}
 	var r Report
 	if err := decode(b, &r); err != nil {
 		return Report{}, fmt.Errorf("%s: %w", path, err)
 	}
 	switch {
-	case r.SchemaVersion < 5:
-		return Report{}, fmt.Errorf("%s was written by an older nudi; rebuild it with `nudi report %s`. A report without its records opens with the nudi version that wrote it", path, shown(dir))
 	case len(r.Answer) == 0:
 		return Report{}, fmt.Errorf("%s has no answer lines", path)
 	}

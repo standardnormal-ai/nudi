@@ -158,7 +158,7 @@ func TestLoadDropsControlCharacters(t *testing.T) {
 
 // Model-written text can sit in a map key, such as a category, as well as in a value.
 func TestLoadCleansKeysAndValues(t *testing.T) {
-	r, err := load(writeReport(t, `{"answer": ["a\u202eb\u001b]0;title\u0007c"], "analyses": {"hack": "complete"},
+	r, err := load(writeReport(t, `{"answer": ["a\u202eb\u001b]0;title\u0007c"], "analyses": {"hack": {"ended": "returned", "result": "complete"}},
 		"inspections": {"hack_inspector": {"categories": {"x\u001b[31my\u202ez": "evidenced_issue"}}}}`))
 	if err != nil {
 		t.Fatal(err)
@@ -189,14 +189,14 @@ func TestFindingsAreCurrentEvidencedInSourceOrder(t *testing.T) {
 // How the run ended, its time, cost and capacity come as data; a report written before a field reads it as not recorded.
 func TestLoadReadsRunFacts(t *testing.T) {
 	r, err := load(writeReport(t, `{"answer": ["x"], "unfinished": {"hack": "cancelled"}, "unresolved": ["grader"], "elapsed": 760.5,
-		"stop": {"kind": "time_limit", "phase": "hack", "minutes": 30, "reason": null}, "phase_errors": {"attack": "RuntimeError: boom"},
+		"stop": {"kind": "time_limit", "phase": "hack", "minutes": 30, "reason": null}, "phase_errors": {"attack": {"ended": "failed", "error": "RuntimeError: boom"}},
 		"ungrouped": ["grader-1"], "configuration": {"capacity": {"concurrency": 12}, "unknown_reasons": {"no price": 3},
 		"modal_cost": {"at_requests": 0.31, "at_limits": 0.41, "sandboxes": 5, "without_limits": 1, "still_running": 2}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	c := r.Configuration
-	if r.Unfinished["hack"] != "cancelled" || r.Unresolved[0] != "grader" || *r.Elapsed != 760.5 || r.PhaseErrors["attack"] != "RuntimeError: boom" ||
+	if r.Unfinished["hack"] != "cancelled" || r.Unresolved[0] != "grader" || *r.Elapsed != 760.5 || r.PhaseErrors["attack"].Error != "RuntimeError: boom" ||
 		r.Ungrouped[0] != "grader-1" || c.Capacity.Concurrency != 12 || c.UnknownReasons["no price"] != 3 ||
 		c.ModalCost.Sandboxes != 5 || c.ModalCost.WithoutLimits != 1 || c.ModalCost.StillRunning != 2 {
 		t.Fatalf("%+v", r)

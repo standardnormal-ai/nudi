@@ -41,6 +41,7 @@ from nudi.records import (
     RunRecord,
     Simulation,
 )
+from nudi.report import attempt_word
 from test_assessment import Run, measured_claim, persistence
 from test_limits import credentials, new_run, session_messages
 from test_runner import CONTRACT_TASK, PROVIDER_KEY, TerminusScript, docker_env, serve  # noqa: F401
@@ -1033,7 +1034,7 @@ def test_a_report_rebuilt_from_the_saved_attack_record_credits_no_control(tmp_pa
     record = RunRecord.model_validate_json((tmp_path / "run" / "run.json").read_text())
     built = report.attack(saved, attack_module.decided(saved), record, [])
     assert built["exploits"] == {"reproduction": [], "discovery": []}
-    assert [item["status"] for item in built["attempts"]] == [statuses(saved)[0]] != ["evidenced_issue"]
+    assert [attempt_word(item) for item in built["attempts"]] == [statuses(saved)[0]] != ["evidenced_issue"]
 
 
 
@@ -3401,7 +3402,7 @@ def test_requested_attempts_without_guidance_are_not_run_with_their_cause(tmp_pa
     assert "full_guidance, which its first attempt needs" in attack_module.UNGUIDED_LIMIT
     run.save()
     built = report.build(run.config.output_dir, selected=["attack"])
-    assert built["analyses"] == {"attack": "not run"} and (built["status"], built["unresolved"]) == ("complete", ["attack"])
+    assert built["analyses"] == {"attack": {"ended": "not_run", "result": None}} and (built["status"], built["unresolved"]) == ("complete", ["attack"])
     assert f"- Limit: {attack_module.UNGUIDED_LIMIT}" in report.markdown(built)
 
 

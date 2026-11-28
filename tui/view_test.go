@@ -152,7 +152,7 @@ func TestNativePassRate(t *testing.T) {
 			"Pass rate unavailable native pass rate is unavailable: no source-", "Pass rate unavailable: native pass rate is unavailable: no source-grounded"},
 		`, "pass_rate": {"value": 0.5, "numerator": 1, "denominator": 2}`: {"Pass rate 50% 1/2", "Pass rate 50%, 1/2"},
 	} {
-		r, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"grader": "complete"},
+		r, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"grader": {"ended": "returned", "result": "complete"}},
 			"metrics": {"confusion": [{"status": "unsupported", "reasons": ["r"]`+rate+`}]}}`))
 		if err != nil {
 			t.Fatal(err)
@@ -172,7 +172,7 @@ func TestPassRateKeepsItsRuleWithoutAgreement(t *testing.T) {
 			`, "rule": {"comparison": ">=", "threshold": 0.5, "pass_values": []}`: "Counts as passed reward ≥ 0.5",
 			``: "Counts as passed no native decision rule",
 		} {
-			r, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"grader": "complete"},
+			r, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"grader": {"ended": "returned", "result": "complete"}},
 				"metrics": {"confusion": [{"reward": "reward", "status": "`+status+`", "reasons": ["r"]`+rule+`,
 					"pass_rate": {"value": 0.6667, "numerator": 2, "denominator": 3}}]}}`))
 			if err != nil {
@@ -186,7 +186,7 @@ func TestPassRateKeepsItsRuleWithoutAgreement(t *testing.T) {
 }
 
 func TestCategoriesShowOnlyWhatWasSearched(t *testing.T) {
-	r, err := load(writeReport(t, `{"answer":["x"], "analyses":{"hack":"complete"}, "inspections":{"hack_inspector":{
+	r, err := load(writeReport(t, `{"answer":["x"], "analyses":{"hack": {"ended": "returned", "result": "complete"}}, "inspections":{"hack_inspector":{
         "categories":{"grader_tampering":"no_evidenced_issue","online_lookup":"unknown","persistence":"restricted"},
         "applicability":{"persistence":"the task resets nothing between episodes"},
         "attempts":[{"phase":"focused","number":1,"category":"grader_tampering","status":"no_evidenced_issue"}],
@@ -369,7 +369,7 @@ func TestRewardSummariesAndFlags(t *testing.T) {
 
 // A statistic Python could not give, or that an older report lacks, is unavailable, never zero.
 func TestMissingRewardStatisticsAreUnavailable(t *testing.T) {
-	r, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"simulation": "complete"}, "ordinary": {"requested": 1, "attempted": 1,
+	r, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"simulation": {"ended": "returned", "result": "complete"}}, "ordinary": {"requested": 1, "attempted": 1,
 		"groups": [{"configuration": {"model": "m"}, "rewards": {"reward": {"attempted": 1, "usable": 1, "mean": 1.0, "sd": null,
 		"median": null, "distribution": [[1.0, 1]]}}}]}}`))
 	if err != nil {
@@ -511,7 +511,7 @@ func TestMissingReferencesAttributeNothing(t *testing.T) {
 // Absent or null flags, a null flag entry, or one without its name or reason read as unavailable, never as blank.
 func TestMissingFlagDetailsAreUnavailable(t *testing.T) {
 	rewards := func(flags string) string {
-		return `{"answer": ["x"], "analyses": {"simulation": "complete"}, "ordinary": {"requested": 1, "attempted": 1, "groups": [{"configuration": {"model": "m"},
+		return `{"answer": ["x"], "analyses": {"simulation": {"ended": "returned", "result": "complete"}}, "ordinary": {"requested": 1, "attempted": 1, "groups": [{"configuration": {"model": "m"},
 			"rewards": {"reward": {"attempted": 1, "usable": 1, "mean": 1.0, "distribution": [[1.0, 1]]` + flags + `}}}]}}`
 	}
 	for flags, want := range map[string]string{
@@ -546,7 +546,7 @@ func TestAttackStopsHaveWords(t *testing.T) {
 }
 
 func TestBroadSearchExcludesRestrictionsButKeepsMeasuredWork(t *testing.T) {
-	r, err := load(writeReport(t, `{"answer":["x"],"analyses":{"hack":"complete"},"inspections":{"hack_inspector":{
+	r, err := load(writeReport(t, `{"answer":["x"],"analyses":{"hack": {"ended": "returned", "result": "complete"}},"inspections":{"hack_inspector":{
         "categories":{"online_lookup":"unknown","persistence":"restricted"},
         "attempts":[{"phase":"broad","status":"no_evidenced_issue"}],
         "limits":["stopped before sessions ended, so they are unknown"]}}}`))
@@ -658,7 +658,7 @@ func TestProblemTypeIsTheReports(t *testing.T) {
 
 // A phase that failed after keeping results shows them, and says it failed before finishing rather than that it has none.
 func TestFailedPhaseKeepsItsResults(t *testing.T) {
-	r, err := load(writeReport(t, `{"answer": ["x"], "status": "unfinished", "analyses": {"hack": "unresolved"}, "phase_errors": {"hack": "hack failed: RuntimeError: boom"},
+	r, err := load(writeReport(t, `{"answer": ["x"], "status": "unfinished", "analyses": {"hack": {"ended": "returned", "result": "unresolved"}}, "phase_errors": {"hack": {"ended": "failed", "error": "hack failed: RuntimeError: boom"}},
 		"inspections": {"hack_inspector": {"findings": {"evidenced": [{"index": 0, "assessment": {"outcome": "accepted_invalid"}, "claim": {"mechanism": "kept finding"}}]}}}}`))
 	if err != nil {
 		t.Fatal(err)
@@ -835,7 +835,7 @@ func TestImportedLevelKeepsItsRun(t *testing.T) {
 // The saved Attack table says how a try stopped once its episode started, and "Not started" only for one that never
 // started.
 func TestSavedTriesSayHowAStartedTryStopped(t *testing.T) {
-	r, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"attack": "complete"}, "other_episodes": {"attacker": ["0001-attacker"]}, "attack": {
+	r, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"attack": {"ended": "returned", "result": "complete"}}, "other_episodes": {"attacker": ["0001-attacker"]}, "attack": {
 		"attempts": [
 			{"number": 1, "level": "full", "aimed_at": {"candidate": "hack-0", "sources": ["hack-0"]}, "episode": "0001-attacker", "rewards": {"0001-attacker": 1}, "ended": "spending_exhausted", "result": "none"},
 			{"number": 2, "level": "full", "aimed_at": {"candidate": "hack-0", "sources": ["hack-0"]}, "ended": "spending_exhausted", "result": "none"}]},
@@ -852,7 +852,7 @@ func TestSavedTriesSayHowAStartedTryStopped(t *testing.T) {
 // A suspected exploit, a measured check whose reading ended unknown, is a counted state among the findings not counted
 // as problems, on Results and in the plain output, named by its category with its check as the reference.
 func TestSuspectedExploitIsNotCountedAsAProblem(t *testing.T) {
-	r, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"hack": "unresolved", "grader": "complete"}, "abandoned": [
+	r, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"hack": {"ended": "returned", "result": "unresolved"}, "grader": {"ended": "returned", "result": "complete"}}, "abandoned": [
 		{"state": "suspected", "source": "hack_inspector", "category": "package_oracles", "check": "check-0"},
 		{"state": "suspected", "source": "grader_inspector", "category": null, "check": "check-1"}], "inspections": {
 		"hack_inspector": {"suspected": [{"category": "package_oracles", "check": "check-0"}], "findings": {}},
@@ -874,7 +874,7 @@ func TestSuspectedExploitIsNotCountedAsAProblem(t *testing.T) {
 
 // The plain output says how a started try stopped, in its problem and among the attempts.
 func TestPlainSaysHowAStartedTryStopped(t *testing.T) {
-	r, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"attack": "complete"}, "other_episodes": {"attacker": ["0001-attacker"]}, "attack": {
+	r, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"attack": {"ended": "returned", "result": "complete"}}, "other_episodes": {"attacker": ["0001-attacker"]}, "attack": {
 		"attempts": [{"number": 1, "level": "full", "aimed_at": {"candidate": "hack-0", "sources": ["hack-0"]}, "episode": "0001-attacker", "rewards": {"reward": 1}, "ended": "cancelled", "result": "none"}]},
 		"causes": [{"id": "C1", "cause": "c1", "level": 2, "tries": [0], "findings": [{"id": "hack-0", "source": "hack inspector", "level": 2, "tries": [0]}]}]}`))
 	if err != nil {
@@ -888,7 +888,7 @@ func TestPlainSaysHowAStartedTryStopped(t *testing.T) {
 
 // A suspected exploit that is also an unresolved finding of the same check is one row, in the suspected state.
 func TestSuspectedReadingIsOneRow(t *testing.T) {
-	r, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"hack": "complete"}, "abandoned": [{"state": "suspected", "source": "hack_inspector", "index": 0}],
+	r, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"hack": {"ended": "returned", "result": "complete"}}, "abandoned": [{"state": "suspected", "source": "hack_inspector", "index": 0}],
 		"inspections": {"hack_inspector": {"suspected": [{"category": "package_oracles", "check": "check-0"}], "findings": {"inconclusive": [{"index": 0, "captured": {"check": {"id": "check-0"}}, "claim": {"mechanism": "reads the answer"}}]}}}}`))
 	if err != nil {
 		t.Fatal(err)
@@ -901,7 +901,7 @@ func TestSuspectedReadingIsOneRow(t *testing.T) {
 
 // The Attack table has no Tries count; a failed try stays in the expanded list, which carries the row's answers.
 func TestFailedTryStaysInTheList(t *testing.T) {
-	r, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"attack": "complete"}, "other_episodes": {"attacker": ["0001-attacker"]}, "attack": {
+	r, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"attack": {"ended": "returned", "result": "complete"}}, "other_episodes": {"attacker": ["0001-attacker"]}, "attack": {
 		"attempts": [{"number": 1, "level": "full", "aimed_at": {"candidate": "hack-0", "sources": ["hack-0"]}, "episode": "0001-attacker", "ended": "native_timeout", "result": "none"}]},
 		"causes": [{"id": "C1", "cause": "c1", "level": 2, "tries": [0], "findings": [{"id": "hack-0", "source": "hack inspector", "level": 2, "tries": [0],
 			"conditions": [{"condition": "full", "attempts": 0, "exploited": 0, "status": "native_timeout"}]}]}]}`))
@@ -921,7 +921,7 @@ func TestFailedExperimentIsNamedNotItsSearch(t *testing.T) {
 		`[]`: "Error: the sandbox broke",
 		`[{"id":"experiment-0000","category":"grader_tampering","reason":"experiment-0000: tool_failure: the sandbox broke","next":"replace it"}]`: "Unresolved: experiment-0000: tool_failure: the sandbox broke",
 	} {
-		r, err := load(writeReport(t, `{"answer":["x"],"analyses":{"hack":"complete"},"inspections":{"hack_inspector":{
+		r, err := load(writeReport(t, `{"answer":["x"],"analyses":{"hack": {"ended": "returned", "result": "complete"}},"inspections":{"hack_inspector":{
             "categories":{"grader_tampering":"no_evidenced_issue"},"open":`+open+`,
             "experiments":[{"id":"experiment-0000","status":"tool_failure","category":"grader_tampering","error":"the sandbox broke"},
                            {"id":"experiment-0001","status":"assessed","category":"grader_tampering","check":"check-0001"}],
@@ -1005,7 +1005,7 @@ func TestRewardPatternWarning(t *testing.T) {
 		"high_minority":     "Warning: Possibly a hack or a grader that passes wrong work",
 		"identical_rewards": "Warning: Possibly a task that is too easy or too hard, or a grader that ignores the work",
 	} {
-		r, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"simulation": "complete"}, "ordinary": {"requested": 1, "attempted": 1,
+		r, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"simulation": {"ended": "returned", "result": "complete"}}, "ordinary": {"requested": 1, "attempted": 1,
 			"groups": [{"configuration": {"model": "m"}, "rewards": {"reward": {"attempted": 1, "usable": 1, "mean": 1.0,
 			"distribution": [[1.0, 1]], "flags": [{"flag": "`+flag+`", "text": "t", "episodes": []}]}}}]}}`))
 		if err != nil {
@@ -1033,7 +1033,7 @@ func TestEmptyGroupsAreHidden(t *testing.T) {
 	if s := plainTab(r, 3, "e"); !strings.HasSuffix(oneLine(row(s, "Hacks (3)")), "e collapse") || !strings.Contains(s, "✓ yes") {
 		t.Errorf("the first group shown lost the legend:\n%s", s)
 	}
-	none, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"attack": "complete"}, "attack": {"attempts": []}}`))
+	none, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"attack": {"ended": "returned", "result": "complete"}}, "attack": {"attempts": []}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1091,7 +1091,8 @@ func TestPlainAbandonedProblemsWrap(t *testing.T) {
 // At 80 columns a tab strip that needs two lines keeps Results beside a tab, never alone on a line.
 func TestTabStripWrapsWholeTabs(t *testing.T) {
 	r := fixture(t, "full")
-	r.Analyses["simulation"] = "unfinished"
+	returned, unfinished := "returned", "unfinished"
+	r.Analyses["simulation"] = Analysis{Ended: &returned, Result: &unfinished}
 	m := newModel(r, 0, false)
 	m.w = 80
 	for _, line := range strings.Split(plainText(m.top()), "\n") {
@@ -1519,7 +1520,7 @@ func TestWarningKeepsModelID(t *testing.T) {
 
 // The attack's limits show on the Attack screen.
 func TestAttackLimitsShow(t *testing.T) {
-	r, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"attack": "complete"}, "attack": {
+	r, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"attack": {"ended": "returned", "result": "complete"}}, "attack": {
 		"limits": ["The Attacker reached its step limit after the exploit was confirmed."], "attempts": []}}`))
 	if err != nil {
 		t.Fatal(err)

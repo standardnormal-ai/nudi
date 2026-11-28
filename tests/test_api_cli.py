@@ -35,8 +35,10 @@ from nudi.episode import tree_digest
 from nudi.inspection import EpisodeLabel, InspectionResult
 from nudi.records import (DEFAULT_MODELS, Assessment, Capacity, Check, Claim, Content, DiskFull, EpisodeResult, ModalSandbox, Observation, RunRecord,
                           Derivation, SandboxResult, Simulation, StateCopy)
+from nudi.report import analysis_word, attempt_word
 from nudi.run_state import Run
 from test_metrics import RULE, TASK, basis, checked
+from test_report import analysis_words
 from test_runner import streamed
 
 SECRET = "sk-live-api-0123456789"
@@ -220,7 +222,7 @@ def test_default_is_full_analysis_with_default_counts(tmp_path, monkeypatch, cap
     assert analyses.minimal_hints is True
     assert analyses.analyses == ("simulation", "hack", "grader", "attack")
     assert list(report["analyses"]) == ["simulation", "grader", "hack", "attack"]  # The report's order, as `nudi report` builds it.
-    assert report["analyses"] == {"simulation": "complete", "grader": "complete", "hack": "complete", "attack": "complete"}
+    assert analysis_words(report) == {"simulation": "complete", "grader": "complete", "hack": "complete", "attack": "complete"}
     assert report["status"] == "complete"
     assert sorted(report["inspections"]) == ["grader_inspector", "hack_inspector"]
     assert report == json.loads((tmp_path / "run" / "report.json").read_text())
@@ -269,7 +271,7 @@ def test_the_simulator_starts_beside_the_hack_inspector_and_the_attack(tmp_path,
     built = send_nudis(tmp_path / "task", output_dir=tmp_path / "run")
     # The grader inspector, too, starts before the hack inspection ends, with the hack findings saved so far.
     assert [call[0] for call in analyses.calls] == ["start_run", "simulate", "inspect_grader", "inspect_hacks", "attack"]
-    assert built["analyses"] == {"hack": "complete", "simulation": "complete", "grader": "complete", "attack": "complete"}
+    assert analysis_words(built) == {"hack": "complete", "simulation": "complete", "grader": "complete", "attack": "complete"}
 
 
 def test_the_grader_inspector_starts_while_an_attempt_still_runs(tmp_path, monkeypatch):
@@ -290,7 +292,7 @@ def test_the_grader_inspector_starts_while_an_attempt_still_runs(tmp_path, monke
     monkeypatch.setattr(send, "inspect_grader", grader)
     monkeypatch.setattr(send, "attack", attempting)
     built = send_nudis(tmp_path / "task", output_dir=tmp_path / "run")
-    assert built["analyses"] == {"hack": "complete", "simulation": "complete", "grader": "complete", "attack": "complete"}
+    assert analysis_words(built) == {"hack": "complete", "simulation": "complete", "grader": "complete", "attack": "complete"}
 
 
 def test_attackers_with_help_start_only_after_every_inspection_ended(tmp_path, monkeypatch):
@@ -316,7 +318,7 @@ def test_attackers_with_help_start_only_after_every_inspection_ended(tmp_path, m
     monkeypatch.setattr(send, "attack", attacking)
     built = send_nudis(tmp_path / "task", output_dir=tmp_path / "run")
     assert order == ["attack started", "grader inspection ended", ["grader-0"]]
-    assert built["analyses"] == {"hack": "complete", "simulation": "complete", "grader": "complete", "attack": "complete"}
+    assert analysis_words(built) == {"hack": "complete", "simulation": "complete", "grader": "complete", "attack": "complete"}
 
 
 def test_python_async_and_cli_share_configuration_and_report(tmp_path, monkeypatch, capsys):
@@ -1037,7 +1039,7 @@ def test_a_hack_phase_that_raised_after_saving_findings_still_lists_them_for_the
     assert analyses.grader_request == {"hack_inspection": "failed", "hack_findings": [
         {"id": "hack-0", "category": None, "outcome": "accepted_invalid", "mechanism": MECHANISM, "where_to_look": LOCATION}]}
     assert REPRODUCTION not in json.dumps(analyses.grader_request)
-    assert (built["status"], built["analyses"]["hack"]) == ("unfinished", "unfinished")
+    assert (built["status"], analysis_word(built["analyses"]["hack"])) == ("unfinished", "unfinished")
 
 
 @pytest.mark.parametrize("case", ["no findings", "failed hack phase", "simulation only"])
@@ -1093,7 +1095,7 @@ def test_a_time_limit_during_the_attack_still_reports_its_untested_attempts_as_n
     assert 0 < analyses.deadline <= 0.6
     assert logged(error)[-1] == "nudi: the run stopped at its time limit of 0.01 minutes during attack"
     built = json.loads((tmp_path / "run" / "report.json").read_text())
-    assert built["status"] == "time_limit" and built["analyses"]["attack"] == "cancelled"
+    assert built["status"] == "time_limit" and analysis_word(built["analyses"]["attack"]) == "cancelled"
     (tested,) = built["attack"]["candidates"]
     assert [tested["conditions"][level]["tested"] for level in ("full", "minimal")] == [False, False]
     assert "- attempt 1 on hack-0 (no category, check-0000) with full instructions did not start: cancelled" in output
@@ -1130,7 +1132,7 @@ def test_failed_analysis_keeps_independent_results_and_redacts_credentials(tmp_p
     # The attack still runs, without candidates, after the hack inspection failed; the grader inspector gets no hack findings.
     assert analyses.calls[-1] == ("attack", 1, 1, 0)
     assert analyses.grader_request is None
-    assert report["analyses"] == {"simulation": "complete", "grader": "complete", "hack": "not run", "attack": "complete"}
+    assert analysis_words(report) == {"simulation": "complete", "grader": "complete", "hack": "not run", "attack": "complete"}
     assert report["status"] == "unfinished"
     assert "run: hack failed: RuntimeError: provider echoed [redacted]" in report["warnings"]
     for name in ("run.json", "report.json", "report.md"):
@@ -1146,7 +1148,7 @@ def test_cancellation_writes_the_report_so_far_and_propagates(tmp_path, monkeypa
     assert [call[0] for call in analyses.calls] == ["start_run", "simulate", "inspect_hacks"]
     report = json.loads((tmp_path / "run" / "report.json").read_text())
     # The attack started with the hack inspector; it is cancelled before its feed closed, with no record saved.
-    assert report["analyses"] == {"simulation": "not run", "grader": "not run", "hack": "complete", "attack": "not run"}
+    assert analysis_words(report) == {"simulation": "not run", "grader": "not run", "hack": "complete", "attack": "not run"}
     assert report["status"] == "unfinished" and report["unresolved"] == []
     assert "run: cancelled during simulation and attack" in report["warnings"]
 
@@ -1505,7 +1507,7 @@ def test_an_account_refusal_stops_every_analysis_and_names_its_agent_and_reason(
     assert "nudi: hack inspector stopped after 0:00:00: the model provider refused calls" in logged(error)
     assert f"- Stopped: {said.rstrip('.')}. Results below are what was found so far.\n" in output
     built = json.loads((tmp_path / "run" / "report.json").read_text())
-    assert (built["status"], built["analyses"]["simulation"]) == ("stopped", "complete")
+    assert (built["status"], analysis_word(built["analyses"]["simulation"])) == ("stopped", "complete")
     assert fields(events(tmp_path / "run"))[-1] == {"kind": "run_end", "status": "stopped", "error": said, "report": "report.json"}
 
 
@@ -1915,7 +1917,7 @@ def test_a_task_environment_that_cannot_start_stops_the_run_with_its_reason(tmp_
         {"kind": "run_end", "status": "unfinished", "report": "report.json"}]
     assert [call[0] for call in analyses.calls] == ["start_run", "simulate", "inspect_hacks"]
     built = json.loads((tmp_path / "run" / "report.json").read_text())
-    assert built["analyses"] == {"hack": "environment_unavailable", "attack": "not run", "simulation": "complete", "grader": "not run"}
+    assert analysis_words(built) == {"hack": "environment_unavailable", "attack": "not run", "simulation": "complete", "grader": "not run"}
     assert f"run: hack stopped: {reason}" in built["warnings"]
 
 
@@ -1934,7 +1936,7 @@ def test_a_full_disk_at_the_final_save_still_writes_the_smaller_report(tmp_path,
     monkeypatch.setattr(send, "attack", after_targets(attack))
     assert cli.main(["send-nudis", str(tmp_path / "task"), "--output", str(tmp_path / "run")]) == 1
     assert capsys.readouterr().err.splitlines()[-1] == f"nudi: stopped: {full}; report written to {tmp_path / 'run' / 'report.md'}"
-    assert json.loads((tmp_path / "run" / "report.json").read_text())["analyses"]["attack"] == "not run"
+    assert analysis_word(json.loads((tmp_path / "run" / "report.json").read_text())["analyses"]["attack"]) == "not run"
     assert [call[0] for call in analyses.calls] == ["start_run", "simulate", "inspect_hacks", "inspect_grader"]
 
 
@@ -2004,7 +2006,7 @@ def test_attack_from_reruns_only_the_attack_on_an_earlier_hack_inspection(tmp_pa
     assert {field: new[field] for field in CARRIED} == {field: old[field] for field in CARRIED}
     assert new["attack_from"] == str(earlier.resolve()) and new["calls"] == [] and new["known_cost"] == 0
     built = json.loads((rerun / "report.json").read_text())
-    assert built["analyses"] == {"hack": "complete", "attack": "complete"} and built["status"] == "complete"
+    assert analysis_words(built) == {"hack": "complete", "attack": "complete"} and built["status"] == "complete"
     assert built["configuration"]["attack_from"] == "run-1" and built["configuration"]["cost_by_job"] == {}
     assert built["inspections"] == json.loads((earlier / "report.json").read_text())["inspections"]
     assert (built["answer"][0], built["answer"][-1]) == ("Finished. Every step ran.", SOURCE)
@@ -2107,7 +2109,7 @@ def test_attack_from_a_full_run_keeps_its_simulation_and_attacks_the_grader_find
     # Only the attack runs, so the start event names only it; the report still lists the reused analyses.
     assert analyses.analyses == ("attack",)
     assert snapshot(earlier) == before
-    assert built["analyses"] == {"hack": "complete", "simulation": "complete", "grader": "complete", "attack": "complete"}
+    assert analysis_words(built) == {"hack": "complete", "simulation": "complete", "grader": "complete", "attack": "complete"}
     earlier_report = json.loads((earlier / "report.json").read_text())
     for section in ("ordinary", "labels", "metrics", "inspections"):
         assert built[section] == earlier_report[section]
@@ -2124,7 +2126,7 @@ def test_attack_from_a_run_whose_grader_inspection_left_no_record_is_unfinished(
     built = send_nudis(tmp_path / "task", output_dir=tmp_path / "run-2", attack_from=earlier)
 
     assert [call[0] for call in analyses.calls] == ["start_run", "attack"]
-    assert built["analyses"] == {"hack": "complete", "simulation": "complete", "grader": "not run", "attack": "complete"}
+    assert analysis_words(built) == {"hack": "complete", "simulation": "complete", "grader": "not run", "attack": "complete"}
     assert built["status"] == "unfinished"
     assert (built["answer"][0], built["answer"][-1]) == (
         "Finished with gaps: the grader inspector did not run. Results below are what was found.",
@@ -2153,12 +2155,12 @@ def test_attack_from_a_run_stopped_in_its_hack_inspection_keeps_that_status(tmp_
     monkeypatch.setattr(send, "inspect_hacks", stopped)
     earlier = tmp_path / "run-1"
     assert cli.main(["send-nudis", str(tmp_path / "task"), "--output", str(earlier), "--analysis", "hacking", "--time-limit", "0.01"]) == 1
-    assert json.loads((earlier / "report.json").read_text())["analyses"] == {"hack": "cancelled", "attack": "not run"}
+    assert analysis_words(json.loads((earlier / "report.json").read_text())) == {"hack": "cancelled", "attack": "not run"}
 
     analyses = Analyses(monkeypatch)
     built = send_nudis(tmp_path / "task", output_dir=tmp_path / "run-2", attack_from=earlier)
     assert analyses.calls == [("start_run", ["attacker", "inspector"]), ("attack", 1, 1, 1)]
-    assert built["analyses"] == {"hack": "cancelled", "attack": "complete"} and built["status"] == "unfinished"
+    assert analysis_words(built) == {"hack": "cancelled", "attack": "complete"} and built["status"] == "unfinished"
     assert "hack cancelled: its coverage is incomplete" in built["warnings"]
     assert (built["answer"][0], built["answer"][-1]) == (
         "Finished with gaps: the hack inspector cancelled. Results below are what was found.", SOURCE)
@@ -2386,7 +2388,7 @@ def test_attack_from_admits_containers_past_the_earlier_runs_sandbox_cleanup(tmp
 
     rerun_with(monkeypatch, "docker", admit)
     built = send_nudis(tmp_path / "task", output_dir=tmp_path / "run-2", attack_from=earlier)
-    assert built["analyses"]["attack"] == "complete", built["warnings"]
+    assert analysis_word(built["analyses"]["attack"]) == "complete", built["warnings"]
     copied = tmp_path / "run-2" / "sandboxes" / "sandbox-0000" / "sandbox.json"
     assert copied.read_bytes() == (earlier / "sandboxes" / "sandbox-0000" / "sandbox.json").read_bytes()
 
@@ -2638,7 +2640,7 @@ def test_an_attempt_whose_inspector_left_a_check_without_a_reading_is_not_assess
     monkeypatch.setattr(send, "inspect_hacks", inspect_hacks)
     built = send_nudis(CONTRACT_TASK, output_dir=tmp_path / "run", analysis="hacking", discovery_attempts=0, minimal_hints=False)
     (attempt,) = built["attack"]["attempts"]
-    assert (attempt["status"], attempt["assessment"]) == ("unknown", 0)
+    assert (attempt_word(attempt), attempt["assessment"]) == ("unknown", 0)
     assert next(line for line in built["answer"] if "hack-0:" in line).endswith("; no attempt was assessed.")
     row = next(item for cause in built["causes"] for item in cause["findings"] if item["id"] == "hack-0")["conditions"][0]
     assert (row["condition"], row["attempts"], [item["status"] for item in row["not_assessed"]]) == ("full", 0, ["unknown"])
@@ -2740,7 +2742,7 @@ def test_a_time_limit_during_the_hack_inspection_starts_no_attacker_with_help_an
     built = send_nudis(CONTRACT_TASK, output_dir=tmp_path / "run", analysis="hacking", time_limit=0.01, discovery_attempts=0)
     saved = json.loads((tmp_path / "run" / "attack.json").read_text())
     assert (saved["status"], saved["attempts"]) == ("cancelled", [])
-    assert built["status"] == "time_limit" and built["analyses"]["attack"] == "cancelled"
+    assert built["status"] == "time_limit" and analysis_word(built["analyses"]["attack"]) == "cancelled"
     assert accounted(tmp_path / "run", built) == ["hack-0", "hack-1"]
     assert "Not attempted before the run stopped" in (tmp_path / "run" / "report.md").read_text()
 
@@ -2773,7 +2775,7 @@ def test_a_time_limit_after_the_inspection_ended_cancels_the_attempt_still_judge
     assert [(item.candidate, item.level, status) for item, status in zip(saved.attempts, statuses(saved))] == [
         ("hack-0", "full", "evidenced_issue"), ("hack-1", "full", "cancelled"), ("hack-0", "minimal", "evidenced_issue"),
         ("hack-0", "none", "evidenced_issue")]
-    assert built["status"] == "time_limit" and built["analyses"]["hack"] == "complete"
+    assert built["status"] == "time_limit" and analysis_word(built["analyses"]["hack"]) == "complete"
 
 
 def test_a_run_with_a_time_limit_lets_its_agents_be_told_how_much_of_it_is_left(tmp_path, monkeypatch):
@@ -2801,7 +2803,7 @@ def test_a_raising_attack_is_one_warning_and_the_hack_phase_keeps_its_status(tmp
     monkeypatch.setattr(send, "attack", attacking)
     built = send_nudis(tmp_path / "task", output_dir=tmp_path / "run", analysis="hacking")
     assert built["warnings"].count("run: attack failed: RuntimeError: attack broke") == 1
-    assert built["analyses"]["hack"] == "complete"
+    assert analysis_word(built["analyses"]["hack"]) == "complete"
     # The attack failed, so not every step ran.
     assert built["status"] == "unfinished" and "attack" in built["unfinished"]
 

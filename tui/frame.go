@@ -91,11 +91,12 @@ func costBar(c Configuration, w int) string {
 // not say whether it ran to its end reads unresolved.
 func (r Report) stage(i int) (mark string, off bool) {
 	a := phases[i].Analysis
-	status, ok := r.Analyses[a]
+	an, ok := r.Analyses[a]
+	status := an.word()
 	switch {
 	case !ok:
 		return "", true
-	case r.PhaseErrors[a] != "":
+	case r.PhaseErrors[a].Error != "":
 		return redStyle.Render("Error"), false
 	case status == "complete", status == "unresolved" && r.Unfinished[a] == "" && slices.Contains(r.Unresolved, a):
 		return greenStyle.Render("✓"), false

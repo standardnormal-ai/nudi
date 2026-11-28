@@ -1,9 +1,18 @@
 {
   "abandoned": [],
   "analyses": {
-    "attack": "cancelled",
-    "hack": "complete",
-    "simulation": "complete"
+    "attack": {
+      "ended": "cancelled",
+      "result": null
+    },
+    "hack": {
+      "ended": "returned",
+      "result": "complete"
+    },
+    "simulation": {
+      "ended": "returned",
+      "result": "complete"
+    }
   },
   "answer": [
     "Stopped at your time limit. Results below are what was found so far.",
@@ -35,8 +44,7 @@
         "said": "cancelled",
         "sources": [
           "hack-0"
-        ],
-        "status": "cancelled"
+        ]
       }
     ],
     "cancelled_calls": 0,

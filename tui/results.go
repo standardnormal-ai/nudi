@@ -187,11 +187,11 @@ func endingParts(r Report) (string, []string) {
 	}
 	var head, beside string
 	var notes []string
-	failed := slices.DeleteFunc(slices.Clone(phases), func(p struct{ Name, Analysis string }) bool { return r.PhaseErrors[p.Analysis] == "" })
+	failed := slices.DeleteFunc(slices.Clone(phases), func(p struct{ Name, Analysis string }) bool { return r.PhaseErrors[p.Analysis].Error == "" })
 	amber, verdict := yellowStyle, r.verdict()
 	var errs []string
 	for _, p := range failed {
-		errs = append(errs, redStyle.Render("Error")+"  "+errorLine(r.PhaseErrors[p.Analysis]), failedNote(r, p.Name, p.Analysis))
+		errs = append(errs, redStyle.Render("Error")+"  "+errorLine(r.PhaseErrors[p.Analysis].Error), failedNote(r, p.Name, p.Analysis))
 	}
 	switch {
 	case r.Stop != nil: // a stop ends the run even after a phase failed; the failure stays a note
@@ -207,7 +207,7 @@ func endingParts(r Report) (string, []string) {
 			if c.KnownCost != nil && c.SpendingCap != nil {
 				beside = dollars(*c.KnownCost) + " of " + dollars(*c.SpendingCap)
 			}
-		case "stopped":
+		case "process_ended":
 			notes = append(append([]string{words[1], r.Stop.Reason}, errs...), verdict, dim("If it is still going:")+"  nudi-view --follow "+r.Dir)
 		case "provider_refused":
 			notes = append([]string{capital(strings.TrimSuffix(r.Stop.Reason, ".")) + "."}, notes...)
@@ -248,7 +248,7 @@ func endingParts(r Report) (string, []string) {
 // "Find Hacks: 1 search failed"; "" for any other run. It counts the failures of each step `lost` names: an inspector
 // session that failed with its experiment's error is that experiment's search, and an evidence copy belongs to no phase.
 func lostWork(r Report) string {
-	failed := slices.ContainsFunc(slices.Collect(maps.Values(r.PhaseErrors)), func(e string) bool { return e != "" })
+	failed := slices.ContainsFunc(slices.Collect(maps.Values(r.PhaseErrors)), func(e PhaseError) bool { return e.Error != "" })
 	if r.Stop != nil || failed || strings.HasPrefix(r.Answer[0], "Could not start") ||
 		r.Status != "unfinished" && !(r.Status == "complete" && strings.HasPrefix(r.Answer[0], "Finished, but ")) {
 		return ""
@@ -857,11 +857,12 @@ func accuracySummary(r Report, w int) string {
 // missing says why phase i left no result to show.
 func (r Report) missing(i int) string {
 	a := phases[i].Analysis
-	status, ok := r.Analyses[a]
+	an, ok := r.Analyses[a]
+	status := an.word()
 	switch {
 	case !ok:
 		return phases[i].Name + " not selected"
-	case r.PhaseErrors[a] != "":
+	case r.PhaseErrors[a].Error != "":
 		return phases[i].Name + " failed"
 	case status == "not run":
 		return phases[i].Name + " did not run"
@@ -990,19 +991,11 @@ var notTestedWords = map[string]string{
 func workLeft(r Report, found []Finding) [][3]string {
 	var out [][3]string
 	unfinished := r.Unfinished
-	if unfinished == nil { // older reports: every analysis that did not complete
-		unfinished = map[string]string{}
-		for a, status := range r.Analyses {
-			if status != "complete" {
-				unfinished[a] = status
-			}
-		}
-	}
 	for i, p := range phases {
 		a := p.Analysis
 		switch status, ok := unfinished[a]; {
-		case r.PhaseErrors[a] != "":
-			out = append(out, [3]string{p.Name, "The whole phase", "Error: " + errorLine(r.PhaseErrors[a])})
+		case r.PhaseErrors[a].Error != "":
+			out = append(out, [3]string{p.Name, "The whole phase", "Error: " + errorLine(r.PhaseErrors[a].Error)})
 		case ok && !slices.Contains(r.Unresolved, a):
 			what := "Remaining work"
 			if o := r.Ordinary; i == 0 && o != nil {

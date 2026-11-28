@@ -20,13 +20,13 @@ func stageHead(r Report, i int, p *page) bool {
 		return false
 	}
 	switch {
-	case r.PhaseErrors[a] != "":
-		p.add(wrap(redStyle.Render("Error")+"  "+r.PhaseErrors[a], p.w, " ", plain), wrap(failedNote(r, phases[i].Name, a), p.w, " ", plain))
+	case r.PhaseErrors[a].Error != "":
+		p.add(wrap(redStyle.Render("Error")+"  "+r.PhaseErrors[a].Error, p.w, " ", plain), wrap(failedNote(r, phases[i].Name, a), p.w, " ", plain))
 		if !kept(r, a) {
 			return false
 		}
 		p.add("")
-	case r.Analyses[a] == "not run" && !kept(r, a): // an attack that ran no episode still saves why
+	case r.Analyses[a].word() == "not run" && !kept(r, a): // an attack that ran no episode still saves why
 		why := "Selected, but it did not start."
 		if r.Stop != nil {
 			why = "Selected, but it did not start before the run stopped."

@@ -7,8 +7,14 @@
     }
   ],
   "analyses": {
-    "hack": "unresolved",
-    "simulation": "complete"
+    "hack": {
+      "ended": "returned",
+      "result": "unresolved"
+    },
+    "simulation": {
+      "ended": "returned",
+      "result": "complete"
+    }
   },
   "answer": [
     "Finished. Every step ran. Evidence stayed unresolved in the hack inspector, so the run may miss more.",
