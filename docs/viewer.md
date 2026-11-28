@@ -6,7 +6,7 @@
 
 | Report | Viewer |
 | --- | --- |
-| Schema 4 | Read in full: causes with their findings |
+| Schemas 4 and 5 | Read in full: causes with their findings |
 | nudi 0.0.1 to 0.4.0, schemas 1 to 3 | Read in full. Their problems are converted to causes on load, as [older reports](#older-reports) describes |
 | nudi 0.0.0 | Read in full. The attack has no problems, so no cause is shown |
 | Older, without `answer` | Refused: `RUN/report.json comes from a nudi older than 0.0.0, which wrote no answer; this viewer reads reports from nudi 0.0.0 on` |
