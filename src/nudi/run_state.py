@@ -55,6 +55,7 @@ from nudi.records import (
     RunConfig,
     RunRecord,
     SandboxResult,
+    Stop,
     Simulation,
     append_private,
     private_dir,
@@ -245,8 +246,8 @@ class Run:
     def check_cap(self) -> None:
         """Raise when no new call or work may start: at the spending cap, or after a stop such as an account refusal,
         where work that asks ends as a cancelled one does."""
-        if self.record.stop_reason:
-            raise asyncio.CancelledError(self.record.stop_reason)
+        if self.record.stop and self.record.stop.kind == "provider_refused":
+            raise asyncio.CancelledError(self.record.stop.reason)
         cap = self.record.spending_cap
         if cap is not None and self.record.known_cost >= cap:
             raise SpendingCapReached(f"known cost ${self.record.known_cost:.6f} reached the spending cap ${cap}")
@@ -254,15 +255,15 @@ class Run:
     def refused(self, agent: str, reason: str) -> None:
         """The model provider refused `agent`'s call for the account: every later call would fail alike, so the run
         admits no new call or work and stops its analyses. No running agent can be warned, as it would need a call."""
-        if self.record.stop_reason:
+        if self.record.stop:
             return
-        self.record.stop_reason = f"the model provider refused a call of the {agent}: {reason}"
+        self.record.stop = Stop(kind="provider_refused", reason=f"the model provider refused a call of the {agent}: {reason}")
         with events_lock:
             running = [f"{key} ({job})" for key, (job, _) in self.jobs.items()]
         if running:
             self.record.warnings.append(f"the account refusal stopped these running agents: {', '.join(running)}")
         self.save()
-        event(self, "provider_refused", f"stopping the run: {self.record.stop_reason}", logging.WARNING, agent=agent, reason=reason,
+        event(self, "provider_refused", f"stopping the run: {self.record.stop.reason}", logging.WARNING, agent=agent, reason=reason,
               running=running)
         if self.stop:
             self.stop()

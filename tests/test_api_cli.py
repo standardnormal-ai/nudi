@@ -219,7 +219,7 @@ def test_default_is_full_analysis_with_default_counts(tmp_path, monkeypatch, cap
                               ("attack", 1, 1, 0)]
     assert analyses.minimal_hints is True
     assert analyses.analyses == ("simulation", "hack", "grader", "attack")
-    assert list(report["analyses"]) == ["simulation", "hack", "grader", "attack"]
+    assert list(report["analyses"]) == ["simulation", "grader", "hack", "attack"]  # The report's order, as `nudi report` builds it.
     assert report["analyses"] == {"simulation": "complete", "grader": "complete", "hack": "complete", "attack": "complete"}
     assert report["status"] == "complete"
     assert sorted(report["inspections"]) == ["grader_inspector", "hack_inspector"]
@@ -972,7 +972,7 @@ def test_a_run_whose_steps_all_ran_exits_0_with_unresolved_evidence_in_its_answe
     assert cli.main(["send-nudis", str(tmp_path / "task"), "--output", str(tmp_path / "run")]) == 0
     built = json.loads((tmp_path / "run" / "report.json").read_text())
     assert (built["status"], built["unfinished"], built["unresolved"]) == ("complete", {}, ["hack"])
-    assert json.loads((tmp_path / "run" / "run.json").read_text())["failed_phases"] == []
+    assert json.loads((tmp_path / "run" / "run.json").read_text())["phase_errors"] == {}
     assert "- Finished. Every step ran. Evidence stayed unresolved in the hack inspector, so the run may miss more.\n" in capsys.readouterr().out
 
 
@@ -2657,8 +2657,16 @@ def test_the_viewer_fixture_is_the_report_one_cause_run_writes(tmp_path, monkeyp
 
 
 def terminated_run(tmp_path, monkeypatch) -> None:
-    """A run SIGTERM stops while its grader inspector works, as `kill PID` does."""
-    Analyses(monkeypatch)
+    """A run SIGTERM stops while its grader inspector works, as `kill PID` does. Its log names the selected analyses, as
+    the real start_run's `run_start` does."""
+    analyses = Analyses(monkeypatch)
+
+    def start_run(config, roles, selected=()):
+        run = analyses.start_run(config, roles, selected)
+        run_state.event(run, "run_start", "started", analyses=list(selected))
+        return run
+
+    monkeypatch.setattr(send, "start_run", start_run)
 
     async def stopped(run, ordinary_pool, **options):
         signal.raise_signal(signal.SIGTERM)
@@ -2669,8 +2677,7 @@ def terminated_run(tmp_path, monkeypatch) -> None:
         send_nudis(tmp_path / "task", output_dir=tmp_path / "run")
 
 
-@pytest.mark.parametrize("ended", [pytest.param(one_cause_run, id="finished"), pytest.param(terminated_run, id="terminated", marks=pytest.mark.xfail(
-    strict=True, raises=AssertionError, reason="a rebuild reads a signal stop as an interrupted run: status, Answer, analyses and warnings differ"))])
+@pytest.mark.parametrize("ended", [pytest.param(one_cause_run, id="finished"), pytest.param(terminated_run, id="terminated")])
 def test_rebuilding_an_ended_run_gives_the_report_the_run_wrote(tmp_path, monkeypatch, ended):
     """`nudi report` on an ended run's records writes the same report.json and report.md, byte for byte."""
     ended(tmp_path, monkeypatch)

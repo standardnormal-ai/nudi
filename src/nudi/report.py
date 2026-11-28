@@ -124,6 +124,7 @@ def build(run_dir: Path, secrets=(), selected=None, stop=None, running=False) ->
     selected = [name for name in ANALYSES if present[name]] if selected is None else list(selected)
     if any(name not in ANALYSES for name in selected):
         raise ValueError(f"analyses must be among {', '.join(ANALYSES)}")
+    selected = [name for name in ANALYSES if name in selected]  # One order, whoever builds it.
     loaded = {name: (AttackResult if name == "attack" else InspectionResult).model_validate_json((run_dir / file).read_text())
               for name, file in FILES.items() if name in selected and present[name]}
     warnings, notes, analyses = [f"run: {warning}" for warning in record.warnings], [], {}
@@ -144,10 +145,11 @@ def build(run_dir: Path, secrets=(), selected=None, stop=None, running=False) ->
     # Execution apart from evidence: a step that failed, stopped or never ran is unfinished; one that ran to its end with
     # a status other than complete left evidence unresolved, which is its result and keeps the run complete. An unresolved step
     # with an attempt that failed to execute and that no later attempt of the same work recovered did not run to its end.
-    failed = {*record.failed_phases, *(name for name, result in loaded.items() if result.status == "unresolved" and unrecovered(result))}
+    failed = {*record.phase_errors, *(name for name, result in loaded.items() if result.status == "unresolved" and unrecovered(result))}
     unfinished = {name: status for name, status in analyses.items()
                   if name in failed or not present[name] or status not in ("complete", "unresolved", "not run")}
     results = {name: episode(run_dir, name) for name in record.episodes}
+    kind = record.stop and record.stop.kind
     # Each inspector finding by its candidate id, `hack-N` or `grader-N`.
     inspections = {f"{mode}_inspector": inspection(mode, loaded[mode], warnings) for mode in ("grader", "hack") if mode in loaded}
     now = {f"{mode}-{item['index']}" for mode in ("grader", "hack") if mode in loaded for item in current(inspections[f"{mode}_inspector"])}
@@ -157,14 +159,14 @@ def build(run_dir: Path, secrets=(), selected=None, stop=None, running=False) ->
                    if (name := f"{mode}-{index}") in now}, attacked, record)
     report = {
         "schema_version": SCHEMA_VERSION,
-        "status": "stopped" if stop or record.stop_reason else "running" if running else ("unfinished" if failed else "time_limit") if record.time_limit_reached
-                  else "unfinished" if unfinished else "complete",
+        "status": "stopped" if stop or kind == "provider_refused" else "running" if running
+                  else ("unfinished" if failed else "time_limit") if kind == "time_limit" else "unfinished" if unfinished else "complete",
         "unfinished": unfinished,
         "unresolved": [name for name, status in analyses.items() if status != "complete" and name not in unfinished],
         "elapsed": (datetime.fromisoformat(record.ended_at) - datetime.fromisoformat(record.started_at)).total_seconds()
                    if record.started_at and record.ended_at else None,
         "stop": stopped(record, analyses, stop),
-        "phase_errors": phase_errors(record),
+        "phase_errors": {name: error.error for name, error in record.phase_errors.items() if error.error is not None},
         "analyses": analyses,
         "configuration": configuration_section(record, results),
         "copies": state_copies(record),
@@ -215,30 +217,20 @@ def build(run_dir: Path, secrets=(), selected=None, stop=None, running=False) ->
 def stopped(record: RunRecord, analyses: dict, stop: str | None) -> dict | None:
     """Why the run stopped before its end, as data: its `kind`, the analysis it stopped (`phase`), the time limit's
     `minutes`, and the `reason` a caller such as `nudi report` gave or the provider's account refusal; None for a run
-    that ended on its own. Ctrl-C, SIGTERM and the time limit are read from the warnings the run recorded, the spending
-    cap from the analyses' statuses."""
-    found = {"kind": None, "phase": None, "minutes": None, "reason": stop}
-    if record.stop_reason:
-        return found | {"kind": "provider_refused", "reason": record.stop_reason}
-    for warning in record.warnings:
-        if match := re.fullmatch(r"(cancelled|stopped by a termination signal) during (.+)", warning):
-            return found | {"kind": "cancelled" if match[1] == "cancelled" else "terminated", "phase": match[2]}
+    that ended on its own. The run's record says which stop it was; the spending cap is read from the analyses'
+    statuses. A signal stop's kind is `terminated`, a stop the caller gave `stopped`."""
+    found, own = {"kind": None, "phase": None, "minutes": None, "reason": stop}, record.stop
+    if own and own.kind == "provider_refused":
+        return found | {"kind": own.kind, "reason": own.reason}
+    if own and own.kind in ("cancelled", "signal"):
+        return found | {"kind": "terminated" if own.kind == "signal" else own.kind, "phase": own.phase}
     if stop:
         return found | {"kind": "stopped"}
-    if record.time_limit_reached:
-        for warning in record.warnings:
-            if match := re.fullmatch(r"the run stopped at its time limit of (\S+) minutes during (.+)", warning):
-                return found | {"kind": "time_limit", "minutes": float(match[1]), "phase": match[2]}
-        return found | {"kind": "time_limit"}
+    if own:
+        return found | {"kind": own.kind, "minutes": own.minutes, "phase": own.phase}
     if capped := [name for name, status in analyses.items() if status == "spending_exhausted"]:
         return found | {"kind": "spending_cap", "phase": capped[0]}
     return None
-
-
-def phase_errors(record: RunRecord) -> dict[str, str]:
-    """The error of each analysis that raised one, from its `NAME failed: ERROR` or `NAME stopped: ERROR` warning."""
-    return {match[1]: match[2] for warning in record.warnings
-            if (match := re.fullmatch(rf"({'|'.join(ANALYSES)}) (?:failed|stopped): (.*)", warning, re.DOTALL))}
 
 
 def write(run_dir: Path, secrets=(), selected=None, stop=None, running=False) -> tuple[Path, Path]:
@@ -1868,26 +1860,27 @@ def headline(report: dict, record: RunRecord, stop=None) -> str:
     for name, state in report["unfinished"].items():
         lost_work = state in ("unresolved", "unfinished")
         gaps.append("; ".join(work.pop(name) + why.pop(name, [])) if lost_work and work.get(name) else f"{STEPS[name]} " + (
-            "did not run" if state == "not run" else "had an attempt that failed to run" if lost_work and name not in record.failed_phases
+            "did not run" if state == "not run" else "had an attempt that failed to run" if lost_work and name not in record.phase_errors
             else STOPPED.get(state, "failed")))
     also = "; ".join(phrase for phrases in work.values() for phrase in phrases)
     named = [STEPS[name] + "".join(f" ({clause})" for clause in why.get(name, [])) for name in report["unresolved"]]
     unresolved = f" Evidence stayed unresolved in {', '.join(named)}, so the run may miss more." if named else ""
-    failed = "".join(f"; before that {', '.join(f'{STEPS[name]} failed' for name in record.failed_phases)}" for _ in record.failed_phases[:1])
-    if record.stop_reason:
-        return f"Stopped{took}: {record.stop_reason.rstrip('.')}{failed}. Results below are what was found so far."
+    failed = f"; before that {', '.join(f'{STEPS[name]} failed' for name in record.phase_errors)}" if record.phase_errors else ""
+    kind = record.stop and record.stop.kind
+    if kind == "provider_refused":
+        return f"Stopped{took}: {record.stop.reason.rstrip('.')}{failed}. Results below are what was found so far."
     if stop:
         return f"Stopped: {stop}{failed}. Results below are what was found so far."
     if report["status"] == "running":
         return "Still running. Results below are what was found so far; the final report replaces this one."
-    if any(warning.startswith("cancelled during ") for warning in record.warnings):
+    if kind == "cancelled":
         return f"Stopped by you{took}{failed}. Results below are what was found so far."
-    if any(warning.startswith("stopped by a termination signal during ") for warning in record.warnings):
+    if kind == "signal":
         return f"Stopped by a termination signal{took}{failed}. Results below are what was found so far."
-    if record.time_limit_reached:
+    if kind == "time_limit":
         return f"Stopped at your time limit{took}{failed}. Results below are what was found so far."
     if all(state == "not run" for state in report["analyses"].values()):
-        reasons = [warning.split(": ", 1)[1] for warning in record.warnings if " stopped: " in warning or " failed: " in warning]
+        reasons = [error.error for error in record.phase_errors.values() if error.error]
         return f"Could not start: {reasons[0] if reasons else 'no step ran'}."
     if gaps:
         return f"Finished with gaps: {', '.join(gaps)}{f'; work was also lost: {also}' * bool(also)}. Results below are what was found.{unresolved}"

@@ -713,11 +713,11 @@ def test_an_account_refusal_keeps_its_reason_without_keys_and_stops_new_work_at_
     record = stored_run(run)
     error = record.calls[-1].error
     assert "API key spend limit exceeded" in error and FILE_KEY not in error and "sk-live0123456789abcdef" not in error
-    assert record.stop_reason.startswith("the model provider refused a call of the hack inspector (hack-session-1): ")
-    assert "API key spend limit exceeded" in record.stop_reason and FILE_KEY not in record.stop_reason
+    assert record.stop.reason.startswith("the model provider refused a call of the hack inspector (hack-session-1): ")
+    assert "API key spend limit exceeded" in record.stop.reason and FILE_KEY not in record.stop.reason
     logged = [json.loads(line) for line in (run.config.output_dir / "events.jsonl").read_text().splitlines()]
     refused = [item for item in logged if item["kind"] == "provider_refused"]
-    assert len(refused) == 1 and refused[0]["agent"] == "hack inspector (hack-session-1)" and record.stop_reason in refused[0]["text"]
+    assert len(refused) == 1 and refused[0]["agent"] == "hack inspector (hack-session-1)" and record.stop.reason in refused[0]["text"]
 
 
 @pytest.mark.parametrize("status,message", [(429, "Rate limit reached, retry in 1 s"), (403, "API key spend limit exceeded")])
@@ -737,7 +737,7 @@ def test_a_rate_limit_or_a_refusal_in_words_only_keeps_its_reason_and_stops_noth
 
     asyncio.run(main())
     record = stored_run(run)
-    assert len(endpoint.requests) == 2 and record.stop_reason is None and message.split(",")[0] in record.calls[-1].error
+    assert len(endpoint.requests) == 2 and record.stop is None and message.split(",")[0] in record.calls[-1].error
 
 
 @pytest.mark.parametrize("status,stops", [(402, True), (403, False)])
@@ -765,7 +765,7 @@ def test_an_account_status_chained_inside_a_rate_limit_stops_the_run(tmp_path, m
     asyncio.run(main())
     record = stored_run(run)
     assert stops_seen == ([True] if stops else [])
-    assert (record.stop_reason or "").startswith("the model provider refused a call of the hack inspector (hack-session-1): ") == stops
+    assert (record.stop.reason if record.stop else "").startswith("the model provider refused a call of the hack inspector (hack-session-1): ") == stops
     assert "payment required" in record.calls[-1].error
 
 
