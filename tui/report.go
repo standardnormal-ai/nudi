@@ -430,10 +430,25 @@ type Problem struct {
 	Kind        string         `json:"kind"`        // an Attacker finding's: discovery for a no-hint exploit
 	Hint        *string        `json:"hint"`        // whether an Attacker given its help as a hint demonstrated it: yes, no or unclear; null when none says
 	Full        *string        `json:"full"`        // the same with full instructions
-	Tries       []int          `json:"tries"`       // the attempts given its help; an Attacker finding's own attempt
+	Tries       []Answer       `json:"tries"`       // the attempts given its help, each with its answer; an Attacker finding's own attempt
 
 	Cause   string `json:"-"` // set by load: its mechanism, else what its check measured, else its cause's sentence
 	CauseID string `json:"-"` // set by load: the cause it is under
+}
+
+// Answer is one try at a finding: its position in the attack's attempts and whether it demonstrated the finding, yes,
+// no or unclear, as nudi decided.
+type Answer struct {
+	Attempt int    `json:"attempt"`
+	Answer  string `json:"answer"`
+}
+
+// answer is what try i says of p, as a cell's words draw it, or "" when p has no such try.
+func (p Problem) answer(i int) string {
+	if j := slices.IndexFunc(p.Tries, func(t Answer) bool { return t.Attempt == i }); j >= 0 {
+		return cellWords[p.Tries[j].Answer]
+	}
+	return ""
 }
 
 // Condition is one condition an Attacker tried a problem under.
@@ -777,17 +792,14 @@ func deref(s *string) string {
 }
 
 // evidenceOf is the number of the finding that shows problem p, or 0: its own on the list, else for an Attacker's
-// finding the attack reading it comes from, else one of its episode.
+// finding the attack reading it comes from.
 func evidenceOf(found []Finding, p Problem) int {
 	if i := slices.IndexFunc(found, func(f Finding) bool { return f.ID == p.ID }); i >= 0 {
 		return i + 1
 	}
-	if i := slices.IndexFunc(found, func(f Finding) bool {
+	return slices.IndexFunc(found, func(f Finding) bool {
 		return f.Source == "attack" && p.Assessment != nil && f.Index != nil && *f.Index == *p.Assessment
-	}); i >= 0 {
-		return i + 1
-	}
-	return slices.IndexFunc(found, func(f Finding) bool { return f.Source == "attack" && f.Claim.Episode == p.ID }) + 1
+	}) + 1
 }
 
 // topCause is the cause highest on the list whose evidence opens, or none: a cause of several findings opens its

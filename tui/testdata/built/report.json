@@ -443,7 +443,10 @@
           "scope": "native",
           "source": "hack inspector",
           "tries": [
-            0
+            {
+              "answer": "yes",
+              "attempt": 0
+            }
           ],
           "type": "hack",
           "unresolved": [],
@@ -492,7 +495,10 @@
           "scope": "native",
           "source": "hack inspector",
           "tries": [
-            1
+            {
+              "answer": "yes",
+              "attempt": 1
+            }
           ],
           "type": "hack",
           "unresolved": [],

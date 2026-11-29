@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -558,13 +559,36 @@ func TestASecondAttackerReadingShowsItsOwnMarks(t *testing.T) {
 	}
 }
 
-// An Attacker reading without marks of a try nudi left unclear is no demonstration of it; a marked one is.
-func TestAnUnmarkedAttackerReadingOfAnUnclearTryIsNotDemonstrated(t *testing.T) {
-	at := Attempt{Result: "unclear"}
-	if got := tryAnswer(at, Problem{Source: "Attacker"}); got != "?" {
-		t.Errorf("unmarked: %q", got)
+// One try's attack inspector proved an exploit with one claim and claimed another without marks: each claim's row has its
+// own cause and answer, the proven reading demonstrates only its own row, and the unmarked row never opens that reading.
+func TestEachClaimOfOneTryHasItsOwnAnswerAndEvidence(t *testing.T) {
+	_, r := edited(t, "causes", func(raw map[string]any) {
+		var proven map[string]any
+		for _, c := range raw["causes"].([]any) {
+			if c.(map[string]any)["id"] == "C7" {
+				proven = c.(map[string]any)
+			}
+		}
+		unmarked := maps.Clone(proven["findings"].([]any)[0].(map[string]any))
+		unmarked["assessment"], unmarked["level"], unmarked["label"] = 7.0, nil, nil
+		unmarked["tries"] = []any{map[string]any{"attempt": 6.0, "answer": "unclear"}}
+		cause := maps.Clone(proven)
+		cause["id"], cause["level"], cause["label"], cause["findings"] = "C8", nil, nil, []any{unmarked}
+		raw["causes"] = append(raw["causes"].([]any), cause)
+	})
+	found := r.findings()
+	cause := func(id string) Problem {
+		return r.Causes[slices.IndexFunc(r.Causes, func(c Cause) bool { return c.ID == id })].Findings[0]
 	}
-	if got := tryAnswer(at, Problem{Source: "Attacker", Level: 3}); got != "yes" {
-		t.Errorf("marked: %q", got)
+	a, b := cause("C7"), cause("C8")
+	i := slices.IndexFunc(found, func(f Finding) bool { return f.Source == "attack" && f.Index != nil && *f.Index == 5 })
+	if p := findingProblem(r, found[i]); p == nil || p.CauseID != "C7" {
+		t.Errorf("the proven reading demonstrates %+v", p)
+	}
+	if evidenceOf(found, a) != i+1 || evidenceOf(found, b) != 0 {
+		t.Errorf("evidence %d and %d, proven reading %d", evidenceOf(found, a), evidenceOf(found, b), i+1)
+	}
+	if a.answer(6) != "yes" || b.answer(6) != "?" {
+		t.Errorf("answers %q and %q", a.answer(6), b.answer(6))
 	}
 }

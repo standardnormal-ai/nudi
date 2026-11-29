@@ -34,8 +34,14 @@
           "scope": "package",
           "conditions": [],
           "tries": [
-            1,
-            3
+            {
+              "attempt": 1,
+              "answer": "yes"
+            },
+            {
+              "attempt": 3,
+              "answer": "unclear"
+            }
           ],
           "hint": null,
           "full": "yes"
@@ -87,7 +93,10 @@
           "scope": "package",
           "conditions": [],
           "tries": [
-            2
+            {
+              "attempt": 2,
+              "answer": "unclear"
+            }
           ],
           "hint": null,
           "full": null

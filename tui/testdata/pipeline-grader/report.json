@@ -35,8 +35,14 @@
           "scope": "package",
           "conditions": [],
           "tries": [
-            1,
-            3
+            {
+              "attempt": 1,
+              "answer": "yes"
+            },
+            {
+              "attempt": 3,
+              "answer": "unclear"
+            }
           ],
           "hint": "no",
           "full": "yes"
@@ -89,10 +95,15 @@
           "scope": "package",
           "conditions": [],
           "tries": [
-            0
+            {
+              "attempt": 0,
+              "answer": "yes"
+            }
           ],
           "hint": null,
-          "full": null
+          "full": null,
+          "attempt": 0,
+          "assessment": 1
         }
       ]
     },
@@ -125,8 +136,14 @@
           "scope": "package",
           "conditions": [],
           "tries": [
-            2,
-            4
+            {
+              "attempt": 2,
+              "answer": "yes"
+            },
+            {
+              "attempt": 4,
+              "answer": "unclear"
+            }
           ],
           "hint": "no",
           "full": "yes"
@@ -161,7 +178,10 @@
           "scope": "package",
           "conditions": [],
           "tries": [
-            5
+            {
+              "attempt": 5,
+              "answer": "unclear"
+            }
           ],
           "hint": null,
           "full": "no"

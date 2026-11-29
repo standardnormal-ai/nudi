@@ -174,7 +174,10 @@
           "scope": "package",
           "source": "hack inspector",
           "tries": [
-            0
+            {
+              "answer": "unclear",
+              "attempt": 0
+            }
           ],
           "type": "hack",
           "unresolved": [],
