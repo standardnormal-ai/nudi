@@ -2397,6 +2397,21 @@ def test_a_simulator_episode_that_never_started_is_named_with_its_reason_and_cla
     assert first not in result["ordinary"]["no_reward"]
 
 
+def test_an_imported_simulator_episode_without_a_reward_says_its_calls_were_not_copied(tmp_path):
+    """A run that only attacks again keeps the earlier run's episodes but not its model calls, so an episode without a
+    reward has unknown calls and is never said not to have started."""
+    run = RunDir(tmp_path)
+    setup = ErrorRecord(type="RuntimeError", message="Failed to start tmux session.")
+    run.episode(rewards={"reward": 1.0})
+    episode = run.episode(rewards={}, errors=[setup])
+    run.record.attack_from = str(tmp_path / "run-1")
+    result = run.report(selected=["simulation"])
+    assert result["ordinary"]["no_reward"][episode] == {"model_calls": None, "phase": None}
+    assert result["lost"]["simulation"] == [f"1 of 2 Simulator episodes ended without a reward, their calls not copied: {episode} "
+                                            "(RuntimeError: Failed to start tmux session.)"]
+    assert "did not start" not in result["answer"][0] and "did not start" not in report.markdown(result)
+
+
 def test_an_attempt_the_grader_paid_nothing_is_not_counted_as_assessed():
     """nudi does not inspect an attempt with reward 0, so the count names it apart from the assessed ones."""
     assert [report.tally({"attempts": attempts, "reproduced": reproduced, "unrewarded": unrewarded})

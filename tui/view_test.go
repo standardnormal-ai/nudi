@@ -1347,7 +1347,7 @@ func TestProblemResultType(t *testing.T) {
 func TestEpisodeWithoutRewardSaysWhen(t *testing.T) {
 	r := fixture(t, "full")
 	phase := "agent work"
-	r.Ordinary.NoReward = map[string]Unrewarded{"0000-simulator": {ModelCalls: 12, Phase: &phase}}
+	r.Ordinary.NoReward = map[string]Unrewarded{"0000-simulator": {ModelCalls: new(12), Phase: &phase}}
 	r.Ordinary.Failures = map[string][]string{"0000-simulator": {"ModalFailure: the sandbox ran out of memory"}}
 	g := &r.Ordinary.Groups[0]
 	x := g.Rewards["reward"]
@@ -1357,6 +1357,15 @@ func TestEpisodeWithoutRewardSaysWhen(t *testing.T) {
 	s := plainTab(r, results)
 	if !strings.Contains(oneLine(s), "simulator ended during agent work: ModalFailure: the sandbox ran out of memory") || strings.Contains(s, "12 of 12 episodes") {
 		t.Errorf("work left:\n%s", s)
+	}
+}
+
+// An episode copied from an earlier run has unknown model calls: it says so, and never that it ended before its first.
+func TestImportedEpisodeWithoutRewardSaysCallsNotCopied(t *testing.T) {
+	r := fixture(t, "full")
+	r.Ordinary.NoReward = map[string]Unrewarded{"0000-simulator": {}}
+	if s := oneLine(strings.Join(r.Ordinary.unrewarded(nil), " ")); s != "0000-simulator ended; its calls were not copied from the earlier run." {
+		t.Errorf("line: %s", s)
 	}
 }
 

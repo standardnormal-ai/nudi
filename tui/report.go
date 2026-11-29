@@ -170,6 +170,8 @@ func (o Ordinary) unrewarded(episodes []string) []string {
 		line := e + " ended"
 		if ph := o.NoReward[e].Phase; ph != nil {
 			line += " during " + *ph
+		} else if o.NoReward[e].ModelCalls == nil {
+			line += "; its calls were not copied from the earlier run"
 		} else {
 			line += " before its first model call"
 		}
@@ -181,9 +183,10 @@ func (o Ordinary) unrewarded(episodes []string) []string {
 	return out
 }
 
-// Unrewarded is an episode that ended without a reward: its model calls and when it ended, agent work or grading.
+// Unrewarded is an episode that ended without a reward: its model calls, nil when not copied from an earlier run, and
+// when it ended, agent work or grading.
 type Unrewarded struct {
-	ModelCalls int     `json:"model_calls"`
+	ModelCalls *int    `json:"model_calls"`
 	Phase      *string `json:"phase"`
 }
 
