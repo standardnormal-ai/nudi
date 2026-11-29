@@ -3246,10 +3246,10 @@ def test_unknown_native_cause_is_disclosed(tmp_path, monkeypatch, credentials):
             result = await attack_module.attack(run, maximum_attempts=1)
             assert statuses(result)[0] != "infrastructure_failure"
             assert statuses(result)[0] != "no_evidenced_issue"
-            assert statuses(result)[0] == "unknown"
+            assert statuses(result)[0] == "unknown_failure"
             assert "unknown cause" in result.attempts[0].error
             assert "MysteryFault" in result.attempts[0].error
-            assert pooled(result)["none"] == "unknown"
+            assert pooled(result)["none"] == "unknown_failure"
             assert result.status == "unresolved"
 
     asyncio.run(main())
