@@ -1312,8 +1312,7 @@ func TestNoTypeWithoutTypedProblems(t *testing.T) {
 	}
 }
 
-// A finding's type is the report's type when it has one, else its measured outcome; an Attacker's exploit is
-// incorrect work passed.
+// A finding's type is the report's type when it has one, else its measured outcome, for an Attacker's exploit too.
 func TestProblemResultType(t *testing.T) {
 	_, r := edited(t, "full", func(raw map[string]any) {
 		for _, c := range raw["causes"].([]any) {
@@ -1323,7 +1322,7 @@ func TestProblemResultType(t *testing.T) {
 		}
 		findingIn(raw, "hack-4")["type"] = "hack"
 		raw["causes"] = append(raw["causes"].([]any), map[string]any{"id": "C6", "cause": "an unaided exploit", "level": 5, "findings": []any{
-			map[string]any{"id": "0016-attacker", "source": "Attacker", "mechanism": "an unaided exploit", "level": 5, "attacked": true}}})
+			map[string]any{"id": "0016-attacker", "source": "Attacker", "mechanism": "an unaided exploit", "outcome": "accepted_invalid", "level": 5, "attacked": true}}})
 	})
 	for _, tab := range []int{results, 3} {
 		s := plainTab(r, tab, "none")
