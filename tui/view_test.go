@@ -1447,6 +1447,30 @@ func TestExperimentJudgedAlreadyKnown(t *testing.T) {
 	}
 }
 
+// Each failed experiment and each inspector session a failure ended is a failed search, also when the two share an error;
+// a session that only keeps its failed experiment's status is no second one, and adds no Work left row.
+func TestLostSearchesCountSessionsByTheirEnd(t *testing.T) {
+	_, r := edited(t, "full", func(raw map[string]any) {
+		raw["answer"] = append([]any{"Finished, but work was lost: two searches. Results below are what was found."}, raw["answer"].([]any)[1:]...)
+		hack := raw["inspections"].(map[string]any)["hack_inspector"].(map[string]any)
+		hack["experiments"] = append(hack["experiments"].([]any), map[string]any{"id": "experiment-0099", "category": "resource_exhaustion",
+			"status": "out_of_memory", "error": "oom"})
+		hack["attempts"] = []any{map[string]any{"phase": "broad", "number": 1, "status": "out_of_memory", "ended": "out_of_memory", "error": "oom"},
+			map[string]any{"phase": "broad", "number": 1, "status": "out_of_memory", "error": "oom"}}
+		raw["lost"] = map[string]any{"hack": []any{"two searches"}}
+	})
+	if got := lostWork(r); got != "Find Hacks: 2 searches failed" {
+		t.Errorf("lost work: %q", got)
+	}
+	n := 0
+	for _, row := range workLeft(r, r.findings()) {
+		n += boolInt(strings.HasPrefix(row[1], "Search: ") && row[2] == "Not finished: oom")
+	}
+	if n != 1 {
+		t.Errorf("%d search rows", n)
+	}
+}
+
 // A finished run that lost some work reads plain Finished; a short yellow warning on the headline counts what was lost
 // by phase, or takes a line of its own when the window is too narrow, and the plain report gives it as a Warning.
 func TestFinishedWithLostWork(t *testing.T) {
@@ -1454,7 +1478,7 @@ func TestFinishedWithLostWork(t *testing.T) {
 	_, r := edited(t, "full", func(raw map[string]any) {
 		raw["answer"] = append([]any{lost}, raw["answer"].([]any)[1:]...)
 		hack := raw["inspections"].(map[string]any)["hack_inspector"].(map[string]any)
-		hack["attempts"] = []any{map[string]any{"status": "inference_failure", "category": "resource_exhaustion"}}
+		hack["attempts"] = []any{map[string]any{"status": "inference_failure", "ended": "inference_failure", "category": "resource_exhaustion"}}
 		raw["lost"] = map[string]any{"hack": []any{"one hack inspector search (resource exhaustion) stopped early because a model call failed"}}
 	})
 	for _, w := range []int{60, 80, 120} {
@@ -1506,7 +1530,7 @@ func TestWorkLeftErrorWithoutPayload(t *testing.T) {
 	_, r := edited(t, "full", func(raw map[string]any) {
 		in := raw["inspections"].(map[string]any)["hack_inspector"].(map[string]any)
 		in["attempts"] = append(in["attempts"].([]any), map[string]any{"phase": "focused", "number": 1, "category": "resource_exhaustion",
-			"status": "inference_failure", "error": "BadGatewayError: OpenAIException - Error code: 502 - {'type': 'x', 'detail': 'long'}"})
+			"status": "inference_failure", "ended": "inference_failure", "error": "BadGatewayError: OpenAIException - Error code: 502 - {'type': 'x', 'detail': 'long'}"})
 	})
 	rows := workLeft(r, r.findings())
 	i := slices.IndexFunc(rows, func(row [3]string) bool { return strings.Contains(row[1], "Crashes grader") })

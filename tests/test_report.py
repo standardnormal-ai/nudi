@@ -2626,8 +2626,8 @@ def test_a_lead_whose_reason_starts_with_its_id_names_it_once():
 
 
 def test_failed_attempts_of_one_session_are_numbered_in_one_clause(tmp_path):
-    attempts = [InspectionAttempt(phase="focused", category="package_oracles", number=1, status="inference_failure", error="slow"),
-                InspectionAttempt(phase="focused", category="package_oracles", number=2, status="out_of_memory", error="oom")]
+    attempts = [InspectionAttempt(phase="focused", category="package_oracles", number=1, status="inference_failure", ended="inference_failure", error="slow"),
+                InspectionAttempt(phase="focused", category="package_oracles", number=2, status="out_of_memory", ended="out_of_memory", error="oom")]
     assert failing(tmp_path, hack_attempts=attempts) == (
         "Finished, but work was lost: one hack inspector search (package oracles) stopped early in attempt 1 because a model call failed "
         "and attempt 2 because the sandbox ran out of memory. Results below are what was found.")
@@ -2644,7 +2644,7 @@ def test_the_headline_names_the_agent_that_failed_and_the_work_lost(tmp_path):
     headline = failing(tmp_path / "attack", attempts)
     assert headline == ("Finished with gaps: the Attacker failed to run in 0000-attacker; the attack inspector failed on 0001-attacker, "
                         "its reward kept. Results below are what was found.")
-    broad = InspectionAttempt(phase="broad", number=1, status="out_of_memory", error="out of memory")
+    broad = InspectionAttempt(phase="broad", number=1, status="out_of_memory", ended="out_of_memory", error="out of memory")
     focused = InspectionAttempt(phase="focused", category="package_oracles", number=1, status="out_of_memory", error="experiment-0001: oom")
     later = InspectionAttempt(phase="focused", category="package_oracles", number=2, status="no_evidenced_issue")
     rows = [{"id": "experiment-0001", "category": "package_oracles", "status": "out_of_memory", "error": "experiment-0001: oom"}]
@@ -2843,7 +2843,7 @@ def test_failed_evidence_copies_name_the_missing_checks(tmp_path, point, missing
 def test_the_first_line_explains_search_failures_in_plain_words(tmp_path, status, reason):
     run = RunDir(tmp_path)
     run.hack = InspectionResult(mode="hack", status="complete", categories={}, applicability={}, attempts=[
-        InspectionAttempt(phase="focused", category="resource_exhaustion", number=1, status=status, error="failed")])
+        InspectionAttempt(phase="focused", category="resource_exhaustion", number=1, status=status, ended=status, error="failed")])
     built = run.report(selected=["hack"])
     assert f"one hack inspector search (resource exhaustion) stopped early because {reason}" in built["outcome"]
     assert "_" not in built["outcome"]

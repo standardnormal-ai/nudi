@@ -30,7 +30,7 @@ from harbor.environments.docker.docker_unix import UnixOps
 from harbor.environments.factory import EnvironmentFactory
 from harbor.models.environment_type import EnvironmentType
 from harbor.models.task.config import TaskOS
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import BaseModel, ValidationError
 
@@ -1221,12 +1221,144 @@ def test_a_failed_hack_session_is_not_recovered_by_sessions_already_running(tmp_
     run = new_run(tmp_path, monkeypatch, credentials, concurrency=6)  # Three sessions at once.
     result = asyncio.run(inspection_module.inspect_hacks(run, categories=["grader_tampering"]))
     assert [item.status for item in result.attempts] == ["inference_failure", "no_evidenced_issue", "no_evidenced_issue"]
-    assert result.status == "unresolved" and result.attempts[0].failed_at == 2 and report.unrecovered(result)
+    assert result.status == "unresolved" and result.unrecovered == ["grader_tampering"] and report.unrecovered(result)
     built = report.build(run.config.output_dir, selected=["hack"])
     assert built["status"] == "unfinished" and built["unfinished"] == {"hack": "unresolved"}
     with (run.config.output_dir / "events.jsonl").open("a") as log:
         log.write(json.dumps({"kind": "run_end"}) + "\n")  # The run ended, so `nudi report` rebuilds it.
     assert cli.main(["report", str(run.config.output_dir)]) == 1
+
+
+def rebuilt_exit(run) -> int:
+    """`nudi report`'s exit code for a run that ended."""
+    from nudi import cli
+
+    with (run.config.output_dir / "events.jsonl").open("a") as log:
+        log.write(json.dumps({"kind": "run_end"}) + "\n")
+    return cli.main(["report", str(run.config.output_dir)])
+
+
+def test_a_failed_check_its_session_went_past_leaves_the_run_complete(tmp_path, monkeypatch, credentials, unit_sandboxes):
+    """A hack inspector check fails, and its session goes on and returns its summary. The attempt keeps the check's
+    failure, but no failure ended the session: the unavailable measurement leaves the inspection unresolved, the run is
+    complete with exit 0, and the failed check is lost work."""
+    from nudi import report
+
+    monkeypatch.setattr(inspection_module, "HACK_SESSIONS", 1)
+
+    async def broken(*args):
+        raise RuntimeError("the check timed out")
+
+    async def behave(name, tools, schema):
+        await tools["run_experiment"].ainvoke({"probe": {"category": "package_oracles", "case": "broken"}})
+        return schema()
+
+    mock_experiments(monkeypatch, broken)
+    episode_tools(monkeypatch, behave)
+    run = new_run(tmp_path, monkeypatch, credentials)
+    result = asyncio.run(inspection_module.inspect_hacks(run, categories=["package_oracles"]))
+    assert [(item.status, item.ended) for item in result.attempts] == [("tool_failure", None)]
+    assert (result.status, result.unrecovered) == ("unresolved", [])
+    built = report.build(run.config.output_dir, selected=["hack"])
+    assert (built["status"], built["unfinished"], built["unresolved"]) == ("complete", {}, ["hack"])
+    assert built["lost"] == {"hack": ["one hack inspector search (package oracles) stopped early because a sandbox command failed"]}
+    assert rebuilt_exit(run) == 0
+
+
+def test_a_failure_an_attempt_started_afterwards_recovered_stays_recovered_in_plan_order(tmp_path, monkeypatch, credentials, unit_sandboxes):
+    """Two grader inspector focused sessions run at once. The first fails while the second runs, and its next attempt,
+    which started after the failure, returns its summary. The record sorts that attempt before the second session's, and
+    the failure stays recovered: the run is complete with exit 0, and the failure is lost work."""
+    from nudi import report
+
+    seen, both = [], asyncio.Event()
+
+    async def behave(name, tools, schema):
+        seen.append(name)
+        if name == "grader-rejected_valid":
+            both.set()
+        if seen.count("grader-accepted_invalid") == 1 and name == "grader-accepted_invalid":
+            await both.wait()
+            raise inspection_module.InferenceFailure("the provider failed")
+        return schema()
+
+    episode_tools(monkeypatch, behave)
+    run = new_run(tmp_path, monkeypatch, credentials, concurrency=4)  # Two sessions at once.
+    result = asyncio.run(inspection_module.inspect_grader(run, [], categories=["accepted_invalid", "rejected_valid"], focused_attempts=2))
+    assert [(item.category, item.status) for item in result.attempts] == [
+        (None, "no_evidenced_issue"), ("accepted_invalid", "inference_failure"), ("accepted_invalid", "no_evidenced_issue"),
+        ("rejected_valid", "no_evidenced_issue"), ("rejected_valid", "no_evidenced_issue")]
+    assert (result.status, result.unrecovered) == ("unresolved", [])
+    built = report.build(run.config.output_dir, selected=["grader"])
+    assert (built["status"], built["unresolved"]) == ("complete", ["grader"])
+    assert built["lost"] == {"grader": ["one grader inspector search (accepted invalid) stopped early because a model call failed"]}
+    assert rebuilt_exit(run) == 0
+
+
+def test_a_session_failure_with_a_failed_checks_error_is_its_own_lost_work(tmp_path, monkeypatch, credentials, unit_sandboxes):
+    """One hack inspector session's check fails and the session goes on; another session fails with the same error.
+    Each is lost work of its own."""
+    from nudi import report
+
+    monkeypatch.setattr(inspection_module, "HACK_SESSIONS", 2)
+
+    async def broken(*args):
+        raise RuntimeError("the sandbox failed")
+
+    async def behave(name, tools, schema):
+        if name == "hack-session-1":
+            raise RuntimeError("the sandbox failed")
+        await tools["run_experiment"].ainvoke({"probe": {"category": "package_oracles", "case": "broken"}})
+        return schema()
+
+    mock_experiments(monkeypatch, broken)
+    episode_tools(monkeypatch, behave)
+    run = new_run(tmp_path, monkeypatch, credentials, concurrency=4)
+    result = asyncio.run(inspection_module.inspect_hacks(run, categories=["package_oracles"]))
+    assert [(item.status, item.ended, item.error) for item in result.attempts] == [
+        ("tool_failure", "tool_failure", "RuntimeError: the sandbox failed"), ("tool_failure", None, "RuntimeError: the sandbox failed")]
+    built = report.build(run.config.output_dir, selected=["hack"])
+    assert built["lost"] == {"hack": ["one hack inspector broad search stopped early because a sandbox command failed",
+                                      "one hack inspector search (package oracles) stopped early because a sandbox command failed"]}
+
+
+def test_truncated_tool_output_no_later_attempt_recovered_leaves_the_run_unfinished(tmp_path, monkeypatch, credentials, unit_sandboxes):
+    """A grader inspector focused session's tool output passed the capture limit, and no later attempt of its category
+    ran. Its `open` asks for another attempt, so the run is unfinished with exit 1."""
+    from nudi import report
+
+    episode_tools(monkeypatch, None)
+
+    async def ask(session, context, schema, *, tools):
+        cut = [ToolMessage(content="", tool_call_id="call", name="execute", artifact={"truncated": True}, id=uuid4().hex)
+               ] if session.name == "grader-accepted_invalid" else []
+        session.state = {"messages": [*session.state["messages"], *cut, AIMessage(content="", id=uuid4().hex)]}
+        return schema()
+
+    monkeypatch.setattr(inspector.Investigation, "ask", ask)
+    run = new_run(tmp_path, monkeypatch, credentials)
+    result = asyncio.run(inspection_module.inspect_grader(run, [], categories=["accepted_invalid"], focused_attempts=1))
+    assert [(item.status, item.ended) for item in result.attempts] == [("no_evidenced_issue", None), ("unobservable", None)]
+    assert (result.status, result.unrecovered) == ("unresolved", ["accepted_invalid"])
+    assert result.open[0]["reason"].startswith("an attempt failed: grader-accepted_invalid: tool output exceeded the capture limit")
+    built = report.build(run.config.output_dir, selected=["grader"])
+    assert (built["status"], built["unfinished"]) == ("unfinished", {"grader": "unresolved"})
+    assert rebuilt_exit(run) == 1
+
+
+@pytest.mark.parametrize("failed_at, unrecovered", [(None, []), (2, ["package_oracles"])])
+def test_an_older_inspection_record_reads_its_lost_work_and_recovery_as_before(failed_at, unrecovered):
+    """A record from before nudi wrote `ended` and `unrecovered`: a failed attempt ended its session unless a failed check
+    has its error, and a later attempt of its category recovers it, one started after `failed_at` when the record has it."""
+    rows = [{"id": "experiment-0000", "category": "package_oracles", "status": "tool_failure", "error": "experiment-0000: broke"}]
+    attempts = [{"phase": "focused", "category": "package_oracles", "number": 1, "status": "inference_failure", "error": "slow",
+                 "failed_at": failed_at},
+                {"phase": "focused", "category": "package_oracles", "number": 2, "status": "tool_failure", "error": "experiment-0000: broke"},
+                {"phase": "focused", "category": "package_oracles", "number": 3, "status": "no_evidenced_issue"}]
+    result = inspection_module.InspectionResult.model_validate({"mode": "hack", "status": "unresolved", "categories": {"package_oracles": "unknown"},
+                                                                "applicability": {}, "attempts": attempts, "experiments": rows})
+    assert [item.ended for item in result.attempts] == ["inference_failure", None, None]
+    assert result.unrecovered == unrecovered
 
 
 def test_a_replacement_names_an_experiment_of_its_own_category_and_episode(tmp_path, monkeypatch, credentials, unit_sandboxes):

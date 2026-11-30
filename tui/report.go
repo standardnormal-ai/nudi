@@ -287,6 +287,7 @@ type SearchAttempt struct {
 	Number   int    `json:"number"`
 	Status   string `json:"status"`
 	Error    string `json:"error"`
+	Ended    string `json:"ended"` // the failure that ended its session; its status can also be a failed experiment's
 }
 
 type Inspection struct {

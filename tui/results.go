@@ -245,8 +245,8 @@ func endingParts(r Report) (string, []string) {
 }
 
 // lostWork says what failed, and where, in a run that neither stopped nor failed yet left work unfinished, as
-// "Find Hacks: 1 search failed"; "" for any other run. It counts the failures of each step `lost` names: an inspector
-// session that failed with its experiment's error is that experiment's search, and an evidence copy belongs to no phase.
+// "Find Hacks: 1 search failed"; "" for any other run. It counts the failures of each step `lost` names: each failed
+// experiment and each inspector session a failure ended, and an evidence copy belongs to no phase.
 func lostWork(r Report) string {
 	failed := slices.ContainsFunc(slices.Collect(maps.Values(r.PhaseErrors)), func(e PhaseError) bool { return e.Error != "" })
 	if r.Stop != nil || failed || strings.HasPrefix(r.Answer[0], "Could not start") ||
@@ -274,16 +274,12 @@ func lostWork(r Report) string {
 		if in == nil {
 			continue
 		}
-		searches, lost := 0, map[string]bool{}
+		searches := 0
 		for _, ex := range in.Experiments {
-			if attemptResults[ex.Status] == Failed {
-				searches, lost[ex.Error] = searches+1, true
-			}
+			searches += boolInt(attemptResults[ex.Status] == Failed)
 		}
 		for _, at := range in.Attempts {
-			if attemptResults[at.Status] == Failed && !lost[at.Error] {
-				searches++
-			}
+			searches += boolInt(attemptResults[at.Ended] == Failed)
 		}
 		count(step, phases[i+1].Name, searches, "search failed", "searches failed")
 	}
@@ -1011,13 +1007,11 @@ func workLeft(r Report, found []Finding) [][3]string {
 		out = append(out, openQuestions(r, source)...)
 		if in := r.Inspections[source]; in != nil {
 			name := phases[map[string]int{"grader_inspector": 1, "hack_inspector": 2}[source]].Name
-			// A failed experiment fails only itself, not the search that ran it and went on; its session keeps its error.
-			lost := map[string]bool{}
+			// A failed experiment fails only itself, not the search that ran it and went on; its session keeps its status.
 			for _, ex := range in.Experiments {
 				if attemptResults[ex.Status] != Failed || ex.Error == "" {
 					continue
 				}
-				lost[ex.Error] = true
 				if !slices.ContainsFunc(in.Open, func(o Open) bool { return o.ID == ex.ID }) { // an open one has its open row
 					out = append(out, [3]string{name, word(checkNames, ex.Category) + " (" + ex.ID + ")", "Error: " + errorLine(ex.Error)})
 				}
@@ -1027,7 +1021,7 @@ func workLeft(r Report, found []Finding) [][3]string {
 				if why == "" && slices.Contains(searchFailures, at.Status) {
 					why = strings.ReplaceAll(at.Status, "_", " ")
 				}
-				if why != "" && !lost[at.Error] {
+				if why != "" && (at.Ended != "" || attemptResults[at.Status] != Failed) {
 					out = append(out, [3]string{name, "Search: " + searchTarget(at), "Not finished: " + why})
 				}
 			}
