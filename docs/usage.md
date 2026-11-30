@@ -485,7 +485,7 @@ tui/nudi-view runs/first 2
 tui/nudi-view runs/first hack-6
 ```
 
-A number N, or `cause N`, opens cause N as the Results tab numbers them, 1 at the top, or its finding when it has only one. An id from `report.json` also works: a cause id such as `C2` opens that cause, and a finding id such as `hack-6` or `A2` opens that finding. A report from before causes keeps numbering its findings as the plain report's EVIDENCE section does. The screens show causes and Attacker tries by number, as `Cause 2` and `Try 7`; the ids appear only under a finding's References.
+A number N, or `cause N`, opens cause N as the Results tab numbers them, 1 at the top, or its finding when it has only one. An id from `report.json` also works: a cause id such as `C2` opens that cause, and a finding id such as `hack-6`, or an Attacker finding's check such as `check-0059`, opens that finding; the plain report's EVIDENCE section names each finding this way. A report from before causes keeps numbering its findings as the plain report's EVIDENCE section does. The screens show causes and Attacker tries by number, as `Cause 2` and `Try 7`; the ids appear only under a finding's References.
 
 The viewer opens on Results, with the four phase tabs to its left.
 

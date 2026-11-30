@@ -6,7 +6,9 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -135,6 +137,36 @@ func TestCauseFindingType(t *testing.T) {
 	if a2 := oneLine(rowsAfter(rows, "A wrapper script", 2)); !strings.HasSuffix(a2, "associated to this cause, Incorrect work passed") ||
 		strings.Contains(oneLine(rowsAfter(rows, "Edits grader or tests", 2)), "Hack") || !strings.Contains(rows, "Hacks (3)") {
 		t.Errorf("type:\n%s", open)
+	}
+}
+
+// Every command the plain report and a finding's References tab print opens the row it sits on, also for two evidenced
+// readings of one Attacker session in a run with causes, where a number opens a cause.
+func TestPrintedCommandsOpenTheirRow(t *testing.T) {
+	reading := func(index int, check string) string {
+		return fmt.Sprintf(`{"index": %d, "assessment": {"outcome": "accepted_invalid"}, "claim": {"mechanism": "reading %d",
+			"episode": "0005-attacker", "unresolved": ["u"]}, "captured": {"check": {"id": %q}}}`, index, index, check)
+	}
+	dir := writeReport(t, `{"answer": ["x"], "causes": [{"id": "C1", "cause": "c", "level": 3, "findings": [{"id": "hack-0", "source": "hack inspector", "level": 3}]}],
+		"inspections": {"hack_inspector": {"findings": {"evidenced": [{"index": 0, "assessment": {"outcome": "accepted_invalid"},
+			"claim": {"mechanism": "reading 0", "unresolved": ["u"]}}]}}},
+		"attack": {"attempts": [], "findings": {"evidenced": [`+reading(2, "check-0059")+`, `+reading(4, "check-0061")+`]}}}`)
+	t.Chdir(filepath.Dir(dir))
+	dir = filepath.Base(dir)
+	_, report, _ := run(dir)
+	shown := regexp.MustCompile(`shown by nudi-view \S+ (\S+)`).FindAllStringSubmatch(oneLine(report), -1)
+	if len(shown) != 3 {
+		t.Fatalf("%d commands in EVIDENCE:\n%s", len(shown), report)
+	}
+	for i, m := range shown {
+		_, out, _ := run(dir, m[1])
+		mine, others := "reading "+strconv.Itoa(2*i), strings.Count(oneLine(out), "reading ")
+		if !strings.Contains(oneLine(out), mine) || others != strings.Count(oneLine(out), mine) {
+			t.Errorf("row %d: %s opens\n%s", i+1, m[0], out)
+		}
+		if again := regexp.MustCompile(`Open it again nudi-view \S+ (\S+)`).FindStringSubmatch(oneLine(out)); again == nil || again[1] != m[1] {
+			t.Errorf("row %d: its References tab opens %v", i+1, again)
+		}
 	}
 }
 

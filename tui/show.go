@@ -371,13 +371,9 @@ func referencesTab(r Report, found []Finding, n, w int) string {
 	widths := []int{18, 36}
 	row := func(a, b, c string) string { return cols(w, " ", widths, a, b, dim(c)) }
 	out := []string{row(dim("Reference"), dim("Value"), "What it is")}
-	again := strconv.Itoa(n)
 	if p := findingProblem(r, f); p != nil && p.ID != "" {
 		if c := r.causeOf(*p).ID; c != "" {
 			out = append(out, row("Cause", c, "Findings a judge read as one cause"))
-		}
-		if evidenceOf(found, *p) == n {
-			again = p.ID
 		}
 	}
 	if f.Source != "attack" {
@@ -406,5 +402,5 @@ func referencesTab(r Report, found []Finding, n, w int) string {
 			}
 		}
 	}
-	return strings.Join(append(out, "", cols(w, " ", widths, dim("Open it again"), "nudi-view "+r.Dir+" "+again)), "\n")
+	return strings.Join(append(out, "", cols(w, " ", widths, dim("Open it again"), "nudi-view "+r.Dir+" "+findingName(found, n))), "\n")
 }

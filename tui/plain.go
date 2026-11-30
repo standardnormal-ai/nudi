@@ -74,7 +74,7 @@ func plainReport(r Report, w int) string {
 	if c := r.topCause(found); c.N > 0 {
 		next = append(next, "  nudi-view "+r.Dir+" cause "+strconv.Itoa(c.N), "      Open "+c.name()+" with its evidence")
 	} else if len(found) > 0 {
-		next = append(next, "  nudi-view "+r.Dir+" 1", "      Open finding 1 with its evidence")
+		next = append(next, "  nudi-view "+r.Dir+" "+findingName(found, 1), "      Open finding 1 with its evidence")
 	}
 	section("NEXT", append(next, "  "+r.Dir+"/report.json", "      The full report, for programs")...)
 	return plainText(strings.Join(out, "\n"))
@@ -269,12 +269,12 @@ func evidenceFields(r Report, found []Finding, w int) []string {
 			kv("Cause", r.causeOf(*p).name())
 		}
 		kv("Evidence from", cmp.Or(strings.TrimSpace(capital(word(scopeWords, f.ExecutionScope))+" "+f.Claim.Episode), "Not recorded"))
-		kv("Reference", ref(f))
+		kv("Reference", f.ID)
 		if f.Confirms != "" {
 			kv("Attacker exploit", capital(f.Confirms))
 		}
 		if n := len(filled(f.Claim.Unresolved)) + len(limits(f)); n > 0 {
-			kv("Limitations", fmt.Sprintf("%d, shown by nudi-view %s %d", n, r.Dir, i+1))
+			kv("Limitations", fmt.Sprintf("%d, shown by nudi-view %s %s", n, r.Dir, findingName(found, i+1)))
 		}
 	}
 	return out
