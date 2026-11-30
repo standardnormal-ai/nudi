@@ -728,11 +728,14 @@ func otherFindings(r Report) (out [][4]string, opens []int) {
 			if a.Source != "attack" {
 				f.ID = fmt.Sprintf("%s-%d", strings.TrimSuffix(a.Source, "_inspector"), *f.Index)
 			}
-			n := 0
+			n, name := 0, ref(f)
 			if a.State == "standalone" {
 				n = slices.IndexFunc(found, func(g Finding) bool { return g.Source == a.Source && g.Index != nil && *g.Index == *a.Index }) + 1
 			}
-			out, opens = append(out, [4]string{title(f), state, jobNames[a.Source], ref(f)}), append(opens, n)
+			if n > 0 {
+				name = findingName(found, n) // the name that opens it
+			}
+			out, opens = append(out, [4]string{title(f), state, jobNames[a.Source], name}), append(opens, n)
 		}
 	}
 	return out, opens
