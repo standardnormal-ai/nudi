@@ -152,9 +152,16 @@ func TestPrintedCommandsOpenTheirRow(t *testing.T) {
 			"claim": {"mechanism": "reading 0", "unresolved": ["u"]}}]}}},
 		"attack": {"attempts": [], "findings": {"evidenced": [`+reading(2, "check-0059")+`, `+reading(4, "check-0061")+`]}}}`)
 	t.Chdir(filepath.Dir(dir))
-	dir = filepath.Base(dir)
+	// A run path a shell would split is quoted in every command printed.
+	if err := os.Rename(filepath.Base(dir), "round 1"); err != nil {
+		t.Fatal(err)
+	}
+	dir = "round 1"
 	_, report, _ := run(dir)
-	shown := regexp.MustCompile(`shown by nudi-view \S+ (\S+)`).FindAllStringSubmatch(oneLine(report), -1)
+	if !strings.Contains(oneLine(report), "NEXT nudi-view 'round 1' cause 1") {
+		t.Errorf("NEXT:\n%s", report)
+	}
+	shown := regexp.MustCompile(`shown by nudi-view 'round 1' (\S+)`).FindAllStringSubmatch(oneLine(report), -1)
 	if len(shown) != 3 {
 		t.Fatalf("%d commands in EVIDENCE:\n%s", len(shown), report)
 	}
@@ -164,7 +171,7 @@ func TestPrintedCommandsOpenTheirRow(t *testing.T) {
 		if !strings.Contains(oneLine(out), mine) || others != strings.Count(oneLine(out), mine) {
 			t.Errorf("row %d: %s opens\n%s", i+1, m[0], out)
 		}
-		if again := regexp.MustCompile(`Open it again nudi-view \S+ (\S+)`).FindStringSubmatch(oneLine(out)); again == nil || again[1] != m[1] {
+		if again := regexp.MustCompile(`Open it again nudi-view 'round 1' (\S+)`).FindStringSubmatch(oneLine(out)); again == nil || again[1] != m[1] {
 			t.Errorf("row %d: its References tab opens %v", i+1, again)
 		}
 	}

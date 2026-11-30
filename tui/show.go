@@ -402,5 +402,5 @@ func referencesTab(r Report, found []Finding, n, w int) string {
 			}
 		}
 	}
-	return strings.Join(append(out, "", cols(w, " ", widths, dim("Open it again"), "nudi-view "+r.Dir+" "+findingName(found, n))), "\n")
+	return strings.Join(append(out, "", cols(w, " ", widths, dim("Open it again"), "nudi-view "+shellWord(r.Dir)+" "+findingName(found, n))), "\n")
 }

@@ -208,7 +208,7 @@ func endingParts(r Report) (string, []string) {
 				beside = dollars(*c.KnownCost) + " of " + dollars(*c.SpendingCap)
 			}
 		case "process_ended":
-			notes = append(append([]string{words[1], r.Stop.Reason}, errs...), verdict, dim("If it is still going:")+"  nudi-view --follow "+r.Dir)
+			notes = append(append([]string{words[1], r.Stop.Reason}, errs...), verdict, dim("If it is still going:")+"  nudi-view --follow "+shellWord(r.Dir))
 		case "provider_refused":
 			notes = append([]string{capital(strings.TrimSuffix(r.Stop.Reason, ".")) + "."}, notes...)
 			fallthrough

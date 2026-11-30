@@ -221,7 +221,7 @@ func costRows(r Report, w int, all bool) []string {
 			out = append(out, row("Sandboxes", strconv.Itoa(m.Sandboxes), fmt.Sprintf("%d without limits, %d still running", m.WithoutLimits, m.StillRunning)),
 				row("", "", "The estimate leaves out the machine running nudi and is separate from the cap"))
 		}
-		out = append(out, row("Modal bill", "not fetched", "Run nudi cost "+r.Dir))
+		out = append(out, row("Modal bill", "not fetched", "Run nudi cost "+shellWord(r.Dir)))
 	}
 	return out
 }

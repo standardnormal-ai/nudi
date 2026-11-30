@@ -647,6 +647,14 @@ func decode(b []byte, v any) error {
 // shown is the run folder's name for display only, cleaned as report text is; files are read through the name as given.
 func shown(dir string) string { return clean(filepath.Clean(dir)).(string) }
 
+// shellWord is s as one word of a printed command, quoted when a shell would split or expand it.
+func shellWord(s string) string {
+	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_./+,:@%=") == "" {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
 // clean drops control characters, except newline and tab, and format characters such as bidi
 // overrides from every string in v, map keys included.
 func clean(v any) any {
