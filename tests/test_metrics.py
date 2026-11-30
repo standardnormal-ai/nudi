@@ -275,6 +275,13 @@ def test_skewness_of_tiny_or_huge_finite_rewards_never_stops_the_report(tmp_path
     assert reward_summary(close.report())["skewness"] == pytest.approx(3 ** 0.5)
 
 
+def test_rewards_near_the_float_maximum_have_their_mean(tmp_path):
+    run = RunDir(tmp_path)
+    ordinary_rewards(run, (1e308, 2))
+    summary = reward_summary(run.report())
+    assert (summary["mean"], summary["sd"]) == (1e308, 0)
+
+
 def test_a_few_higher_rewards_beyond_the_outer_fence_are_named(tmp_path):
     run = RunDir(tmp_path)
     names = ordinary_rewards(run, (1.0, 2), (0.0, 18))
