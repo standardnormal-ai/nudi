@@ -349,7 +349,7 @@ The Answer's first line, also `outcome` in `report.json`, says the same in plain
 
 A finished line adds "Evidence stayed unresolved in ..., so the run may miss more." when a step left evidence unresolved. The time is hours and minutes from the start of the run to its end; a run recorded before nudi kept those times has none.
 
-On stderr, each step's last line says what it did, for example `attack done after 0:00:11: 15 attempts, 1 exploit, 2 cases where correct work failed; some results unclear`. There "some results unclear" is an `unresolved` step, and "stopped" marks a cancelled one. The attack's exploits are confirmed cases where incorrect work passed; a confirmed case where correct work failed is counted apart. Its `phase_end` event gives both as `exploits` and `correct_work_failed`, besides all of its `findings`.
+On stderr, each step's last line says what it did, for example `attack done after 0:00:11: 15 attempts, 1 exploit, 2 cases where correct work failed; some results unclear`. There "some results unclear" is an `unresolved` step, and "stopped" marks a cancelled one. The attack's exploits are confirmed cases where incorrect work passed; a confirmed case where correct work failed is counted apart. Each counts whatever outcome its attempt sought, as the report's findings do: incorrect work that passed in a valid-work try is an exploit. Its `phase_end` event gives both as `exploits` and `correct_work_failed`, besides all of its `findings`.
 
 ### Provider refusals
 
