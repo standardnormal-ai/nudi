@@ -364,13 +364,13 @@ func (l *Live) target(a Agent) []string {
 		return []string{"Episode review", a.Episode}
 	case "attacker":
 		if t := l.try(a.Name); t != nil && t.Start.Level == "none" {
-			return []string{"No information", "Looking for any hack", fmt.Sprintf("Try %d", t.Start.Number)}
+			return []string{"No information", "Looking for any hack", capital(tryWord(t.Start))}
 		} else if t != nil {
-			return append(l.causeLines(t.Start.CauseID, 2), capital(word(levelWords, t.Start.Level))+fmt.Sprintf(", try %d", t.Start.Number))
+			return append(l.causeLines(t.Start.CauseID, 2), capital(word(levelWords, t.Start.Level))+", "+tryWord(t.Start))
 		}
 	case "attack":
 		if t := l.try(a.Episode); t != nil {
-			return append([]string{fmt.Sprintf("Checks try %d, %s", t.Start.Number, word(shortLevels, t.Start.Level))}, l.causeLines(t.Start.CauseID, 2)...)
+			return append([]string{"Checks " + tryWord(t.Start) + ", " + word(shortLevels, t.Start.Level)}, l.causeLines(t.Start.CauseID, 2)...)
 		}
 	}
 	return nil
@@ -514,7 +514,7 @@ func (l *Live) logWords(e Event) string {
 			out += ", " + word(checkNames, c)
 		}
 		if t := l.try(text(e.Episode)); t != nil {
-			out += fmt.Sprintf(", in try %d", t.Start.Number)
+			out += ", in " + tryWord(t.Start)
 		}
 		return out
 	case "attempt_start", "attempt_end", "attempt_result":
@@ -581,7 +581,7 @@ func (l *Live) tryAim(e Event) string {
 	if t := l.try(text(e.Episode)); t != nil {
 		e.Level, e.Number, e.CauseID = t.Start.Level, t.Start.Number, cmp.Or(t.Start.CauseID, e.CauseID)
 	}
-	out := fmt.Sprintf("try %d with %s", e.Number, word(levelWords, e.Level))
+	out := tryWord(e) + " with " + word(levelWords, e.Level)
 	if e.Level == "none" {
 		return out + ", for any hack"
 	}
@@ -589,6 +589,15 @@ func (l *Live) tryAim(e Event) string {
 		return out + ", for " + cause
 	}
 	return out
+}
+
+// tryWord names an Attacker attempt as the finished viewer does, try 20 for 0020-attacker, not by its retry number;
+// an attempt stopped before its episode started has only that number.
+func tryWord(e Event) string {
+	if s := sessionName(text(e.Episode)); s != text(e.Episode) {
+		return "try " + strings.TrimPrefix(s, "Try ")
+	}
+	return fmt.Sprintf("try %d", e.Number)
 }
 
 // resultsBody is the Results tab while the run goes on, in the sections of a finished run: the causes so far, the
