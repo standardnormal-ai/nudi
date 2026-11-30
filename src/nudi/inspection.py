@@ -93,6 +93,9 @@ class InspectionAttempt(BaseModel):
     error: str | None = None
     ended: str | None = None
     """The failure that ended its session; its status can also hold a failed experiment's. None in older records."""
+    failed_at: int | None = None
+    """The index of the newest attempt started when its failure was recorded: only a later attempt can recover it. None
+    without a failure and in older records."""
 
 
 @dataclass
@@ -1081,6 +1084,7 @@ async def inspect(run, mode: str, pool: list[str], focused_attempts: int, catego
         # with sessions at once only an attempt that started afterwards recovers it.
         index = len(report.attempts) - 1
         failed.update({key: (max(failed.get(key, (index,))[0], index), redacted(run, cause)) for key in targets})
+        inspection_session.get().attempt.failed_at = index
 
     def issues() -> dict[int, str | None]:
         """Each current evidenced finding that settles its category, by its index, with that category; a hack inspector
