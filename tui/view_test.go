@@ -1369,6 +1369,19 @@ func TestImportedEpisodeWithoutRewardSaysCallsNotCopied(t *testing.T) {
 	}
 }
 
+// A Simulator episode that made calls and left no record is counted apart from one without a reward, as lost names it.
+func TestEpisodeWithoutRecordIsNotCountedWithoutAReward(t *testing.T) {
+	r := fixture(t, "full")
+	r.Stop, r.PhaseErrors, r.Status = nil, nil, "complete"
+	r.Answer[0] = "Finished, but work was lost: 2 of 2 Simulator episodes ..."
+	r.Lost = map[string][]string{"simulation": {"..."}}
+	r.Ordinary.NoReward = map[string]Unrewarded{"0000-simulator": {ModelCalls: new(3)}, "0001-simulator": {ModelCalls: new(5)}}
+	r.Ordinary.Unrecorded = map[string][]string{"0001-simulator": {}}
+	if s := lostWork(r); !strings.Contains(s, ": 1 episode without a reward") || !strings.Contains(s, ": 1 episode without a record that can be read") {
+		t.Errorf("lost work: %s", s)
+	}
+}
+
 // A problem table has no No info column: a try given no information is aimed at no problem. Its tries keep it.
 func TestProblemTablesWithoutNoInfo(t *testing.T) {
 	r := fixture(t, "full")

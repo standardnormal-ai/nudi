@@ -156,8 +156,9 @@ type Ordinary struct {
 		Episodes       []string                       `json:"episodes"`
 		EpisodeRewards map[string]map[string]*float64 `json:"episode_rewards"` // null for a value that is not a finite number
 	} `json:"groups"`
-	NoReward map[string]Unrewarded `json:"no_reward"` // each episode without a finite reward
-	Failures map[string][]string   `json:"failures"`  // each episode's failures
+	NoReward   map[string]Unrewarded `json:"no_reward"`  // each episode without a finite reward
+	Unrecorded map[string][]string   `json:"unrecorded"` // each episode without its record, by its failures
+	Failures   map[string][]string   `json:"failures"`   // each episode's failures
 }
 
 // unrewarded say when each of episodes that has no reward ended, and its first failure.

@@ -260,7 +260,14 @@ func lostWork(r Report) string {
 		}
 	}
 	if o := r.Ordinary; o != nil {
-		count("simulation", phases[0].Name, len(o.NoReward), "episode without a reward", "episodes without a reward")
+		unread := 0 // as lost says: an episode that made calls, or whose calls were not copied, and left no record
+		for e, u := range o.NoReward {
+			if _, ok := o.Unrecorded[e]; ok && (u.ModelCalls == nil || *u.ModelCalls > 0) {
+				unread++
+			}
+		}
+		count("simulation", phases[0].Name, len(o.NoReward)-unread, "episode without a reward", "episodes without a reward")
+		count("simulation", phases[0].Name, unread, "episode without a record that can be read", "episodes without a record that can be read")
 	}
 	for i, step := range []string{"grader", "hack"} {
 		in := r.Inspections[step+"_inspector"]
