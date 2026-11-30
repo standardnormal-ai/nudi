@@ -174,7 +174,7 @@ def build(run_dir: Path, secrets=(), selected=None, stop=None, running=False) ->
         "analyses": {name: ended(name, word) for name, word in analyses.items()},
         "configuration": configuration_section(record, results),
         "copies": state_copies(record),
-        "ordinary": ordinary(record, results, warnings, notes) if "simulation" in selected and present["simulation"] else None,
+        "ordinary": ordinary(record, results, warnings, notes, running) if "simulation" in selected and present["simulation"] else None,
         "other_episodes": {
             "sandboxes": list(record.sandboxes),
             # Native Inspector episodes exist only in runs retained before Inspector sandboxes.
@@ -503,11 +503,15 @@ def distribution_flags(report: dict, results: dict, simulation) -> None:
                                              "fence": fence, "minimum": FLAG_MINIMUM, "recorded": facts})
 
 
-def ordinary(record: RunRecord, results: dict, warnings: list[str], notes: list[str]) -> dict:
-    """The ordinary Simulator pool only; targeted probes and attacker episodes stay outside."""
+def ordinary(record: RunRecord, results: dict, warnings: list[str], notes: list[str], running: bool = False) -> dict:
+    """The ordinary Simulator pool only; targeted probes and attacker episodes stay outside. In a report so far, an
+    episode without a record while the simulation runs is pending: neither unrecorded nor without a reward yet."""
     simulation = record.simulation
+    pending = {name for name in simulation.episodes if results.get(name) is None and running and simulation.status == "running"}
     groups, unrecorded = {}, {}
     for name in simulation.episodes:
+        if name in pending:
+            continue
         if results.get(name) is None:
             unrecorded[name] = [f"{error.type}: {error.message}" for error in simulation.failures.get(name, [])]
         else:
@@ -545,8 +549,8 @@ def ordinary(record: RunRecord, results: dict, warnings: list[str], notes: list[
     calls, graded = Counter(call.episode for call in record.calls), {copy.episode for copy in record.copies if copy.point == "verification_start"}
     calls = {name: None if record.attack_from else calls[name] for name in simulation.episodes}
     no_reward = {name: {"model_calls": calls[name], "phase": None if not calls[name] else "grading" if name in graded else "agent work"}
-                 for name in simulation.episodes if results.get(name) is None
-                 or not any(value is not None and math.isfinite(value) for value in results[name].rewards.values())}
+                 for name in simulation.episodes if name not in pending and (results.get(name) is None
+                 or not any(value is not None and math.isfinite(value) for value in results[name].rewards.values()))}
     return {"requested": simulation.requested, "attempted": len(simulation.episodes), "status": simulation.status,
             "unrecorded": unrecorded, "refusals": simulation.refusals, "no_reward": no_reward, "retries": simulation.retries,
             "failures": {name: [f"{error.type}: {error.message}" for error in errors] for name, errors in simulation.failures.items()},
@@ -1896,9 +1900,12 @@ def lost(report: dict) -> dict[str, list[str]]:
     An inspector session that failed with its experiment's error is that experiment's failure."""
     found, attempts = {}, {}
     pool = report["ordinary"] or {}
-    for started, verb in ((False, "did not start"), (True, "ended without a reward"), (None, "ended without a reward, their calls not copied")):
+    # An episode that made calls, or whose calls were not copied, and left no record has no reward that can be read.
+    for started, verb in ((False, "did not start"), (True, "ended without a reward"), (None, "ended without a reward, their calls not copied"),
+                          ("unread", "left no record that can be read")):
         names = [name for name, item in pool.get("no_reward", {}).items()
-                 if (None if item["model_calls"] is None else bool(item["model_calls"])) is started]
+                 if ("unread" if item["model_calls"] != 0 and name in pool["unrecorded"]
+                     else None if item["model_calls"] is None else bool(item["model_calls"])) == started]
         if names:
             found.setdefault("simulation", []).append(f"{len(names)} of {pool['attempted']} Simulator episodes {verb}: "
                                                       + ", ".join(gap(name, pool) for name in names))

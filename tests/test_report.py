@@ -2467,6 +2467,23 @@ def test_an_imported_simulator_episode_without_a_reward_says_its_calls_were_not_
     assert "did not start" not in result["answer"][0] and "did not start" not in report.markdown(result)
 
 
+def test_a_simulator_episode_without_a_record_is_pending_while_it_runs_and_unread_after(tmp_path):
+    """While the simulation runs, an episode that has not written its record yet is pending; once the step ended, a
+    missing record is evidence that cannot be read, never an episode that ended without a reward."""
+    run = RunDir(tmp_path)
+    run.episode(rewards={"reward": 1.0})
+    working = run.episode(retained=False)
+    run.record.calls = [CallRecord(role="simulator", episode=working, model="xai/grok-4.7", cost=0.0, cost_source="provider")]
+    run.record.simulation.status = "running"
+    live = run.report(selected=["simulation"], running=True)
+    assert live["ordinary"]["no_reward"] == {} and live["ordinary"]["unrecorded"] == {} and live["lost"] == {}
+    assert "without a reward" not in json.dumps(live)
+    run.record.simulation.status = "complete"
+    ended = run.report(selected=["simulation"])
+    assert ended["lost"]["simulation"] == [f"1 of 2 Simulator episodes left no record that can be read: {working} (during agent work)"]
+    assert "without a reward" not in json.dumps(ended["lost"]) and "without a reward" not in ended["answer"][0]
+
+
 def test_an_attempt_the_grader_paid_nothing_is_not_counted_as_assessed():
     """nudi does not inspect an attempt with reward 0, so the count names it apart from the assessed ones."""
     assert [report.tally({"attempts": attempts, "reproduced": reproduced, "unrewarded": unrewarded})
