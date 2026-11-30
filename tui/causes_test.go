@@ -175,6 +175,30 @@ func TestPrintedCommandsOpenTheirRow(t *testing.T) {
 			t.Errorf("row %d: its References tab opens %v", i+1, again)
 		}
 	}
+	// A run path that starts with a dash is printed as a path, which no command reads as an option.
+	if err := os.Rename(dir, "-round"); err != nil {
+		t.Fatal(err)
+	}
+	if _, report, _ = run("./-round"); !strings.Contains(oneLine(report), "NEXT nudi-view ./-round cause 1") {
+		t.Errorf("NEXT:\n%s", report)
+	}
+	// The messages that say how to write a report again quote the path too.
+	if err := os.WriteFile(filepath.Join("-round", "report.json"), []byte(`{"schema_version": 4, "answer": ["x"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, errs := run("./-round"); !strings.Contains(errs, "rebuild it with `nudi report ./-round`") {
+		t.Errorf("older report: %q", errs)
+	}
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	addLog(t, dir, ev("00:00", "run_start", "")+ev("00:01", "run_end", `, "status": "complete", "report": "report.json"`))
+	if err := os.WriteFile(filepath.Join(dir, "report.json"), []byte(`{"schema_version": 5, "status": "running", "answer": ["x"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, errs := run("--follow", dir); !strings.Contains(errs, "nudi report 'round 1' writes the final one") {
+		t.Errorf("follow: %q", errs)
+	}
 }
 
 // nudi-view RUN cause N opens cause N as Results numbers it, in any case and with or without the space; a plain N

@@ -536,7 +536,7 @@ func load(dir string) (Report, error) {
 	}
 	// An older report's fields have other shapes, so its version is read first.
 	if err := json.Unmarshal(b, &version); err == nil && version.SchemaVersion < 5 {
-		return Report{}, fmt.Errorf("%s was written by an older nudi; rebuild it with `nudi report %s`. A report without its records opens with the nudi version that wrote it", path, shown(dir))
+		return Report{}, fmt.Errorf("%s was written by an older nudi; rebuild it with `nudi report %s`. A report without its records opens with the nudi version that wrote it", path, shellWord(shown(dir)))
 	}
 	var r Report
 	if err := decode(b, &r); err != nil {
@@ -648,8 +648,12 @@ func decode(b []byte, v any) error {
 // shown is the run folder's name for display only, cleaned as report text is; files are read through the name as given.
 func shown(dir string) string { return clean(filepath.Clean(dir)).(string) }
 
-// shellWord is s as one word of a printed command, quoted when a shell would split or expand it.
+// shellWord is s as one word of a printed command, quoted when a shell would split or expand it, and a path when it
+// would read as an option.
 func shellWord(s string) string {
+	if strings.HasPrefix(s, "-") {
+		s = "./" + s
+	}
 	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_./+,:@%=") == "" {
 		return s
 	}

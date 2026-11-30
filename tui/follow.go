@@ -41,10 +41,10 @@ func (f *follower) poll(l *Live) ([]Event, *Report, error) {
 		return events, &r, nil
 	case err == nil && l.End != nil:
 		return events, nil, fmt.Errorf("%s: the run ended with status %s, but its report.json is the one written while it ran; nudi report %s writes the final one",
-			l.Dir, l.End.Status, l.Dir)
+			l.Dir, l.End.Status, shellWord(l.Dir))
 	case l.End == nil && ended:
 		return events, nil, fmt.Errorf("%s: nudi (pid %d) is no longer running and wrote no run_end; nudi report %s writes its report",
-			l.Dir, l.Start.Pid, l.Dir)
+			l.Dir, l.Start.Pid, shellWord(l.Dir))
 	case l.Start == nil && time.Since(f.begun) > startWait:
 		return events, nil, fmt.Errorf("%s: no nudi run began its events.jsonl there within %.0f minutes", l.Dir, startWait.Minutes())
 	case l.End == nil:
