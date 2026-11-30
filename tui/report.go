@@ -559,7 +559,7 @@ func load(dir string) (Report, error) {
 }
 
 // groupCauses names each cause's findings and numbers the causes in the order the Results tab lists them: by the heading
-// of their type, best level first under each. r.Attack.Problems then holds every finding but those judged to use their
+// of their type, best level first under each, the order a report lists them in; an older report's are put in it here. r.Attack.Problems then holds every finding but those judged to use their
 // cause, in cause order.
 func groupCauses(r *Report) {
 	if r.Attack == nil && len(r.Causes) > 0 {
