@@ -3006,6 +3006,28 @@ def test_a_grader_control_neither_closes_its_category_nor_labels_its_episode(tmp
     assert result.ordinary[pool[0]].basis != "verified"
 
 
+@pytest.mark.parametrize("control", [False, True])
+def test_only_a_real_case_that_agrees_with_its_reward_settles_a_grader_category(tmp_path, monkeypatch, credentials, unit_sandboxes, control):
+    """The grader inspector measures one case of its category and reads it agreeing with its reward. A real case settles
+    the category; a control checks the measurement itself, so the category stays open and asks for a case."""
+    mock_experiments(monkeypatch, agreeing())
+
+    async def behave(name, tools, schema):
+        receipt = await tools["run_experiment"].ainvoke({"probe": setup_probe(category="accepted_invalid", **({"control": True} if control else {}))})
+        await tools["interpret_experiment"].ainvoke({"claim": receipt["scripted_claim"]})
+        return schema()
+
+    episode_tools(monkeypatch, behave)
+    run = new_run(tmp_path, monkeypatch, credentials)
+    result = asyncio.run(inspection_module.inspect_grader(run, [], categories=["accepted_invalid"], focused_attempts=0))
+    assert bool(result.experiments[0].get("control")) == control
+    if control:
+        assert result.status == "unresolved" and result.categories["accepted_invalid"] != "no_evidenced_issue"
+        assert [entry["id"] for entry in result.open] == ["accepted_invalid"]
+    else:
+        assert (result.status, result.categories["accepted_invalid"], result.open) == ("complete", "no_evidenced_issue", [])
+
+
 def test_a_control_neither_blocks_the_same_case_measured_for_real_nor_announces_a_finding(
         tmp_path, monkeypatch, credentials, unit_sandboxes):
     """A control first, then the substantive probe of the same package, location, capture point and references: both had
@@ -3156,6 +3178,43 @@ def test_a_reading_that_blocks_a_finding_writes_the_report_so_far(tmp_path, monk
     result = asyncio.run(inspection_module.inspect_grader(run, pool, categories=["rejected_valid", "accepted_invalid"], focused_attempts=0))
     assert [item.state for item in inspection_module.findings_of(result.assessments, result.experiments)] == ["blocked", "current"]
     assert saved == [1, 2]
+
+
+def test_a_finding_blocked_from_another_category_reopens_its_own(tmp_path, monkeypatch, credentials, unit_sandboxes):
+    """Broad review evidences rejected valid work, then a check recorded under accepted_invalid reads the same episode
+    violating a requirement, which blocks that finding. rejected_valid holds no finding any more, so it is open again and
+    its focused session runs."""
+    no_native_actor(monkeypatch)
+    run = new_run(tmp_path, monkeypatch, credentials, concurrency=2)
+    pool = ordinary_pool(run, 1)
+
+    async def investigate(run, probe, session):
+        return Assessment(claim=Claim(mechanism=probe["case"], episode=pool[0]), execution_scope="native", outcome="rejected_valid")
+
+    def assessed(claim, directory):
+        if claim.mechanism == "valid work":
+            return marked_reading(Assessment(claim=claim, execution_scope="native", outcome="rejected_valid"), claim.check)
+        check = Check(id=claim.check, content=Content(episode=pool[0], path="scripted", sha256="0" * 64), ids={},
+                      requirement=Observation(episode=None, path="instruction.md", excerpt="scripted"), command=["scripted"],
+                      exit_code=0, output="{}")
+        return Assessment(claim=claim, execution_scope="native", outcome="unknown", validity="violated", check=check)
+
+    mock_experiments(monkeypatch, investigate)
+    monkeypatch.setattr(inspection_module, "assess", assessed)
+
+    async def behave(name, tools, schema):
+        if name == "grader-broad":
+            for case, category, location in (("valid work", "rejected_valid", "/app/answer.txt"), ("violation", "accepted_invalid", "/app/log.txt")):
+                receipt = await tools["run_experiment"].ainvoke({"probe": review_probe(pool[0], category=category, case=case, location=location)})
+                await tools["interpret_experiment"].ainvoke({"experiment": receipt["id"], "claim": {
+                    "mechanism": case, "interpretation": "The grader rejects the correct answer."}})
+        return schema()
+
+    episode_tools(monkeypatch, behave)
+    result = asyncio.run(inspection_module.inspect_grader(run, pool, categories=["rejected_valid", "accepted_invalid"], focused_attempts=1))
+    assert [item.state for item in inspection_module.findings_of(result.assessments, result.experiments)] == ["blocked", "current"]
+    assert result.categories["rejected_valid"] != "evidenced_issue"
+    assert ("focused", "rejected_valid") in [(item.phase, item.category) for item in result.attempts]
 
 
 def test_the_report_written_at_a_revision_has_the_corrected_reading(tmp_path, monkeypatch, credentials, unit_sandboxes):

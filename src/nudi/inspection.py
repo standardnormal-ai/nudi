@@ -1032,7 +1032,7 @@ async def inspect(run, mode: str, pool: list[str], focused_attempts: int, catego
             elif id in broken:
                 reason, step = broken[id], CONTRACT.format(remeasure=remeasure(item))
             elif assessment is None or evidenced(assessment) or consistent(assessment):
-                if assessment is not None and consistent(assessment):
+                if assessment is not None and consistent(assessment) and not item.get("control"):  # A control settles nothing.
                     agreeing.add(item["category"])
                 continue
             elif agrees(assessment):
@@ -1412,9 +1412,9 @@ async def inspect(run, mode: str, pool: list[str], focused_attempts: int, catego
                 if (mode == "hack" or target in requested or current.episode) and current.status in (
                         "no_evidenced_issue", "duplicate_case", "unobservable"):
                     current.status = "evidenced_issue"
-            elif report.categories.get(target) == "evidenced_issue" and target not in settled.values():
-                # This reading withdrew its category's last finding, so the category is open again.
-                report.categories[target] = "pending"
+            # A category whose last finding this reading withdrew or blocked is open again, whichever category the reading is in.
+            for category in [name for name, value in report.categories.items() if value == "evidenced_issue" and name not in settled.values()]:
+                report.categories[category] = "pending"
             # A finding this reading withdraws or corrects is announced once saved, so the report so far shows the correction.
             if mode != "attack" and before is not None and evidenced(before):
                 save()
