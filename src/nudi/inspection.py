@@ -527,10 +527,11 @@ def reward_key(rewards: dict) -> str | None:
 
 
 def finding_view(name: str, assessment: Assessment, case: dict) -> dict:
-    """A measured finding as the judge sees it, one case of its problem: its id, check, outcome, mechanism, family, and the
-    category, location and capture point `case` gives, without its program."""
+    """A measured finding as the judge sees it, one case of its problem: its id, check, outcome, mechanism, family, native
+    reward, and the category, location and capture point `case` gives, without its program."""
     found = {"id": name, "check": assessment.claim.check, "outcome": assessment.outcome, "mechanism": " ".join(assessment.claim.mechanism.split()),
-             "family": assessment.claim.family, **{key: case.get(key) for key in ("category", "location", "capture_point")}}
+             "family": assessment.claim.family, **{key: case.get(key) for key in ("category", "location", "capture_point")},
+             "reward": assessment.reward}
     return {key: value for key, value in found.items() if value is not None}
 
 
