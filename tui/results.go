@@ -578,12 +578,12 @@ func causeRows(r Report, found []Finding, c Cause, widths []int, cells func(stri
 			text += "\n" + dim(strings.Join(why, ", "))
 		}
 		hint, full := f.Hint, f.Full
-		if f.judged() || f.notAttackedAlone() { // its cause's line counts it
+		if f.notAttackedAlone() { // its cause's line counts it
 			hint, full = nil, nil
 		}
 		row := cells(text, hint, full, f.rung())
 		switch {
-		case f.judged(): // its own exploit, made with no information, is its level
+		case f.judged() && hint == nil && full == nil: // its own exploit, made with no information, is its level
 			row = append(append([]string{row[0]}, slices.Repeat([]string{""}, len(row)-2)...), dots(5))
 		case f.notAttackedAlone(): // its cause's line counts it
 			for i := range row {
@@ -674,12 +674,15 @@ func unrewarded(p Problem) string {
 }
 
 // demonstrates says whether Attacker finding f's reading is pr, an Attacker's finding, or the exploit of an attempt
-// aimed at pr.
+// aimed at pr that did not answer no, as one whose exploit was read as another cause does.
 func (r Report) demonstrates(f Finding, pr Problem) bool {
 	if f.Index == nil || pr.Source == "Attacker" {
 		return f.Index != nil && pr.Assessment != nil && *pr.Assessment == *f.Index
 	}
-	return slices.ContainsFunc(pr.Tries, func(t Answer) bool { e := r.Attack.Attempts[t.Attempt].Exploit; return e != nil && *e == *f.Index })
+	return slices.ContainsFunc(pr.Tries, func(t Answer) bool {
+		e := r.Attack.Attempts[t.Attempt].Exploit
+		return e != nil && *e == *f.Index && t.Answer != "no"
+	})
 }
 
 // findingsTable lists the evidenced findings of a report without problems, those of source alone when it names one;
