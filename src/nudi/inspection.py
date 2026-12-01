@@ -66,6 +66,9 @@ CHECK_OUTPUT = ("exits 0 and prints one JSON object with `observations` and `res
 # The repair of a check that breaks nudi's output contract, and of an unknown reading, first in its reply.
 CONTRACT = ("Repair: {remeasure}, with a check that "
             + CHECK_OUTPUT + ". No claim on this check can settle a reading.")
+# The repair of an experiment whose grading timed out and wrote no reward: the same setup would time out again.
+TIMED_OUT = ("Grading timed out and wrote no reward. Call run_experiment with a changed setup or a different case, "
+             "naming {} in `replaces`.")
 # The limit of a check that ran and failed; a later check of its category that keeps the contract repairs it.
 CHECK_FAILED = ": the check failed or returned no reward."
 # The gaps only a claim fills; nudi's other gaps need another check.
@@ -1014,8 +1017,9 @@ async def inspect(run, mode: str, pool: list[str], focused_attempts: int, catego
     # `broken`: why each experiment whose check failed or broke nudi's output contract measured nothing, until a later
     # check of its episode keeps the contract.
     seen, receipts, broken = {}, {}, {}
-    # Why each experiment whose measurement was unavailable measured nothing, until a later experiment replaces it.
-    unavailable = {}
+    # Why each experiment whose measurement was unavailable measured nothing, until a later experiment replaces it;
+    # `timeouts`: those whose grading timed out and wrote no reward.
+    unavailable, timeouts = {}, set()
     # The categories whose focused workspace ran out of memory: no later attempt runs in it.
     dead = set()
     # The session that created each check, also when its measurement raised afterwards; `reread`: each retained check read
@@ -1060,7 +1064,8 @@ async def inspect(run, mode: str, pool: list[str], focused_attempts: int, catego
             elif closed(item["category"]) or id in answered:  # A closed grader inspector category takes no more work; a replaced reading is answered.
                 continue
             elif id in unavailable:
-                reason, step = unavailable[id], f"measure a different case of {item['category']} with run_experiment naming {id} in `replaces`"
+                reason, step = unavailable[id], TIMED_OUT.format(id) if id in timeouts else (
+                    f"measure a different case of {item['category']} with run_experiment naming {id} in `replaces`")
             elif id in broken:
                 reason, step = broken[id], CONTRACT.format(remeasure=remeasure(item))
             elif assessment is None or evidenced(assessment) or consistent(assessment):
@@ -1291,14 +1296,20 @@ async def inspect(run, mode: str, pool: list[str], focused_attempts: int, catego
                 (run.config.output_dir / "sandboxes" / checker["sandbox"] / "sandbox.json").read_text()).commands)
             # A check that exited 0 on an episode without a native reward did not fail; no re-check adds the reward.
             rewardless = "check" in receipt and receipt["check"]["exit_code"] == 0 and not receipt["rewards"]
+            # Grading that timed out and wrote no reward measured nothing comparable, whatever the check exited.
+            timed_out = ("check" in receipt and receipt["check"]["exit_code"] is not None and not receipt["rewards"]
+                         and receipt.get("source", {}).get("verifier_timeout", False))
             if "check" not in receipt or receipt["check"]["exit_code"] != 0 or not receipt["rewards"]:
                 item["status"] = receipt["status"] = "incomplete"
-                if "check" not in receipt or receipt["check"]["exit_code"] is None or check_truncated or rewardless:
+                if "check" not in receipt or receipt["check"]["exit_code"] is None or check_truncated or rewardless or timed_out:
                     cause = f"{item['id']}: " + ("; ".join(receipt.get("missing", [])) or "no check ran" if "check" not in receipt
                                                  else "check output was truncated" if check_truncated
-                                                 else "its grading wrote no reward" if rewardless else "the check has no exit code")
+                                                 else "the check has no exit code" if receipt["check"]["exit_code"] is None
+                                                 else "grading timed out and wrote no reward" if timed_out else "its grading wrote no reward")
                     unavailable[item["id"]] = cause
-                    if rewardless:
+                    if timed_out:
+                        timeouts.add(item["id"])
+                    if rewardless or timed_out:
                         # That grading's result: a limit of this experiment, not of its session's other measurements.
                         report.limits.append(f"{cause}.")
                     else:
@@ -1318,8 +1329,10 @@ async def inspect(run, mode: str, pool: list[str], focused_attempts: int, catego
                 report.assessments.append(assessment)
                 if review is not None:
                     review.status, review.assessment = "assessed", len(report.assessments) - 1
-                if "check" in receipt and receipt["check"]["exit_code"] is not None and not rewardless:
+                if "check" in receipt and receipt["check"]["exit_code"] is not None and not rewardless and not timed_out:
                     seen.pop(identity, None)  # A failed checker may be repaired without pretending it observed validity.
+                if timed_out:
+                    return {"repair": TIMED_OUT.format(item["id"]), **receipt}
             # Known as the check ends, so the reply leads with the repair; nothing comparable was measured, so it may run again.
             if "check" in receipt and receipt["check"]["exit_code"] is not None and (why := broken_contract(receipt["check"])):
                 item["status"] = receipt["status"] = "incomplete"

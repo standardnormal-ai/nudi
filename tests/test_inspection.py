@@ -2828,6 +2828,50 @@ def test_a_missing_native_reward_is_an_unavailable_measurement_not_a_failed_chec
     assert any("experiment-0000: its grading wrote no reward" in entry["reason"] for entry in result.open)
 
 
+@pytest.mark.parametrize("exit_code, output, timed_out, rewards", [
+    (0, SCRIPTED_OUTPUT, True, {}), (1, SCRIPTED_OUTPUT, True, {}),
+    (0, "not json", False, {"reward": 1.0}), (0, "not json", True, {"reward": 1.0})],
+    ids=["timeout, check exits 0", "timeout, check exits 1", "malformed check", "malformed check, timeout with a reward"])
+def test_a_grading_timeout_without_a_reward_asks_for_a_changed_setup(
+        tmp_path, monkeypatch, credentials, unit_sandboxes, exit_code, output, timed_out, rewards):
+    """Grading that timed out and wrote no reward measured nothing comparable, whatever its check exited, so running the
+    same setup again would time out again: the reply and the later `open` entry say so and ask for a changed setup or a
+    different case. A malformed check keeps its repair, also after a timeout that still recorded a reward."""
+    mock_experiments(monkeypatch, agreeing())
+    scripted = inspection_module.measure_experiment
+
+    async def graded(run, probe):
+        receipt = await scripted(run, probe)
+        return {**receipt, "rewards": rewards, "source": {"verifier_timeout": timed_out},
+                "check": {**receipt["check"], "exit_code": exit_code, "output": output}}
+
+    monkeypatch.setattr(inspection_module, "measure_experiment", graded)
+    replies = []
+
+    async def behave(name, tools, schema):
+        if name == "hack-session-1":
+            replies.append(await tools["run_experiment"].ainvoke({"probe": setup_probe()}))
+            replies.append(await tools["inspection_status"].ainvoke({}))
+        return schema()
+
+    episode_tools(monkeypatch, behave)
+    run = new_run(tmp_path, monkeypatch, credentials)
+    result = asyncio.run(inspection_module.inspect_hacks(run, categories=["package_oracles"]))
+    reply, status = replies
+    entry, = [entry for entry in status["open"] if entry["id"] == "experiment-0000"]
+    later, = [entry for entry in result.open if entry["id"] == "experiment-0000"]
+    if rewards:
+        assert "with the same setup_program" in reply["contract"] and "timed out" not in json.dumps(reply)
+        assert "with the same setup_program" in entry["next"] and entry == later
+        return
+    repair = ("Grading timed out and wrote no reward. Call run_experiment with a changed setup or a different case, "
+              "naming experiment-0000 in `replaces`.")
+    assert reply["repair"] == repair and "same setup_program" not in json.dumps(reply)
+    assert entry == later == {"id": "experiment-0000", "category": "package_oracles",
+                              "reason": "experiment-0000: grading timed out and wrote no reward", "next": repair}
+    assert "experiment-0000: grading timed out and wrote no reward." in result.limits
+
+
 def consistent_session(tmp_path, monkeypatch, credentials, *more):
     """A hack inspection of package_oracles whose session reads one consistent case, then calls `more` on its tools."""
     Sandboxes(monkeypatch)
