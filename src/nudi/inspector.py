@@ -389,8 +389,8 @@ class Investigation:
         self.checkpointer = InMemorySaver(serde=JsonPlusSerializer(allowed_msgpack_modules=[inspection.InspectionSummary]))
         self.ownership, self.notice, self.tool_errors = ToolOwnership(self.answered, backend), lambda: None, []
         # What the caller's own tools' replies lead with, such as what keeps an inspection session open and the findings so
-        # far, and those tools' names; `shared`, what every tool reply leads with after that.
-        self.open, self.shared, self.own = lambda: None, lambda: None, set()
+        # far, and those tools' names.
+        self.open, self.own = lambda: None, set()
         (box.directory / "tool-outputs").mkdir(mode=0o700)
         (box.directory / "workspace").mkdir(mode=0o700)
         self.transcript = Transcript(run, box.directory, backend)
@@ -414,7 +414,7 @@ class Investigation:
 
     def answered(self, reply):
         """A tool's reply: its own text is classified, then a reply of the caller's tools, the SDK's refusal of its arguments
-        included, starts with `open`, and every reply with `shared`; it ends with the session's notice and is saved."""
+        included, starts with `open`; it ends with the session's notice and is saved."""
         if isinstance(reply, ToolMessage):
             text = str(reply.content)
             # A filesystem tool's answer that a path does not exist is an answer, not a broken tool, and so is the
@@ -422,8 +422,7 @@ class Investigation:
             if reply.status == "error" and not (reply.name in ("ls", "read_file", "glob", "grep") and text.endswith(
                     (": path_not_found", ": file_not_found"))) and not text.startswith(TOOL_INVOCATION_ERROR_TEMPLATE.split("{")[0]):
                 self.tool_errors.append(text)
-            if isinstance(reply.content, str) and (fields := {**((self.open() or {}) if reply.name in self.own else {}),
-                                                              **(self.shared() or {})}):
+            if reply.name in self.own and isinstance(reply.content, str) and (fields := self.open()) is not None:
                 reply.content = leading(fields, reply.content)
             if isinstance(reply.content, str) and (line := self.notice()):
                 reply.content = f"{reply.content}\n\n{line}"
