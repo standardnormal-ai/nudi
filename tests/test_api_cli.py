@@ -105,9 +105,9 @@ class Analyses:
         self.raise_if("grader")
         return self.inspection(run, "grader", self.assessments, self.ordinary, self.experiments)
 
-    async def inspect_hacks(self, run, *, gate=None, causes=()):
+    async def inspect_hacks(self, run, *, sessions=None, gate=None, causes=()):
         self.calls.append(("inspect_hacks",))
-        self.gates["inspect_hacks"] = gate
+        self.sessions, self.gates["inspect_hacks"] = sessions, gate
         self.raise_if("hack")
         return self.inspection(run, "hack", self.candidates)
 
@@ -388,6 +388,26 @@ def test_the_minimal_hint_level_and_one_no_hint_attempt_are_on_by_default_and_fl
     assert "with the minimal hint too; default on" in help
 
 
+def test_hack_sessions_default_to_four_and_the_option_reaches_the_hack_inspector(tmp_path, monkeypatch, capsys):
+    task, config = tmp_path / "task", tmp_path / "nudi.toml"
+    analyses = Analyses(monkeypatch)
+    assert cli.main(["send-nudis", str(task), "--output", str(tmp_path / "default")]) == 0
+    assert analyses.sessions == 4
+    analyses = Analyses(monkeypatch)
+    assert cli.main(["send-nudis", str(task), "--output", str(tmp_path / "flag"), "--hack-sessions", "2"]) == 0
+    assert analyses.sessions == 2
+    config.write_text("hack_sessions = 3\n")
+    analyses = Analyses(monkeypatch)
+    send_nudis(task, config, output_dir=tmp_path / "file")
+    assert analyses.sessions == 3
+    analyses = Analyses(monkeypatch)
+    assert cli.main(["send-nudis", str(task), "--output", str(tmp_path / "zero"), "--hack-sessions", "0"]) == 2
+    assert analyses.calls == [] and "hack_sessions" in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        cli.main(["send-nudis", "--help"])
+    assert "hack inspector sessions, default 4" in " ".join(capsys.readouterr().out.split())
+
+
 @pytest.mark.parametrize("rewards, status, message", [
     ([0.0, 0.5, 1.0], "unsupported", report.NON_BINARY),
     ([0.0, 1.0], "unavailable", report.UNKNOWN_REWARD),
@@ -440,6 +460,7 @@ INVALID = {
     "unknown analysis": 'analysis = "hack"\n',
     "negative attacker tries": "attacker_tries = -1\n",
     "negative discovery attempts": "discovery_attempts = -1\n",
+    "zero hack sessions": "hack_sessions = 0\n",
     "text count": 'focused_attempts = "3"\n',
     "unknown key": "episode = 5\n",
     "unknown role": '[models.judge]\nmodel = "xai/grok-4.7"\n',

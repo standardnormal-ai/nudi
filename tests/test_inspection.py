@@ -343,14 +343,13 @@ def test_the_hack_inspector_runs_three_identical_sessions_each_asked_once(tmp_pa
     """Three sessions get the same request of every category, each in its own conversation, and none is asked again.
     A category is only a hint, so sessions that end with nothing open settle every category. One session at a time keeps
     the script's order."""
-    monkeypatch.setattr(inspection_module, "hack_sessions", lambda run: 3)
     script = InspectorScript([{"probes": []}] * 3)
 
     async def main():
         async with serve(script) as base:
             run = new_run(tmp_path, monkeypatch, credentials, concurrency=2,
                           models={"inspector": ModelConfig(model="xai/grok-4.7", api_base=base)})
-            result = await inspection_module.inspect_hacks(run, categories=["package_oracles", "fabricated_answers"])
+            result = await inspection_module.inspect_hacks(run, sessions=3, categories=["package_oracles", "fabricated_answers"])
             assert result.status == "complete" and result.open == []
             assert result.categories == {"package_oracles": "no_evidenced_issue", "fabricated_answers": "no_evidenced_issue"}
             assert [(attempt.phase, attempt.category, attempt.number) for attempt in result.attempts] == [("broad", None, 0)] * 3
@@ -760,7 +759,6 @@ def test_a_hack_category_stays_open_after_its_first_issue_and_lists_every_findin
     """One accepted_invalid reading used to close its category before its other mechanisms and valid-work rejections
     were searched. A later session's request lists every evidenced finding so far, by finding id and one-line mechanism,
     whatever its category, and asks for a different problem. A session that returned its summary is not asked again."""
-    monkeypatch.setattr(inspection_module, "hack_sessions", lambda run: 3)
     probe = lambda category, case: {"category": category, "case": case, "setup_program": case}
     requests = inspector_responses(monkeypatch, [
         {"probes": [probe("grader_tampering", "forge"), probe("package_oracles", "read"), probe("grader_tampering", "rewrite")]},
@@ -773,7 +771,7 @@ def test_a_hack_category_stays_open_after_its_first_issue_and_lists_every_findin
 
     mock_experiments(monkeypatch, investigate)
     run = new_run(tmp_path, monkeypatch, credentials, concurrency=2)  # One session at a time keeps the script's order.
-    result = asyncio.run(inspection_module.inspect_hacks(run, categories=["grader_tampering", "package_oracles"]))
+    result = asyncio.run(inspection_module.inspect_hacks(run, sessions=3, categories=["grader_tampering", "package_oracles"]))
     assert [item.status for item in result.attempts] == ["evidenced_issue", "no_evidenced_issue", "no_evidenced_issue"]
     assert result.categories == {"grader_tampering": "evidenced_issue", "package_oracles": "evidenced_issue"}
     sent = [json.loads(request["messages"][-1]["content"]) for request in requests]
@@ -787,7 +785,6 @@ def test_a_hack_category_stays_open_after_its_first_issue_and_lists_every_findin
 def test_found_lists_no_control(tmp_path, monkeypatch, credentials, unit_sandboxes):
     """A control checks the measurement itself and never becomes a candidate, so `found`, whose problems the request
     says need no second measurement, lists findings only."""
-    monkeypatch.setattr(inspection_module, "hack_sessions", lambda run: 2)
     probe = lambda case, **fields: {"category": "grader_tampering", "case": case, "setup_program": case, **fields}
     requests = inspector_responses(monkeypatch, [{"probes": [probe("forge", control=True), probe("rewrite")]}, {"probes": []}])
 
@@ -797,7 +794,7 @@ def test_found_lists_no_control(tmp_path, monkeypatch, credentials, unit_sandbox
 
     mock_experiments(monkeypatch, investigate)
     run = new_run(tmp_path, monkeypatch, credentials, concurrency=2)
-    result = asyncio.run(inspection_module.inspect_hacks(run, categories=["grader_tampering"]))
+    result = asyncio.run(inspection_module.inspect_hacks(run, sessions=2, categories=["grader_tampering"]))
     assert [item.get("control", False) for item in result.experiments] == [True, False]
     assert json.loads(requests[1]["messages"][-1]["content"])["found"] == ["hack-1: rewrite the result"]
 
@@ -817,9 +814,8 @@ def test_each_hack_inspector_request_lists_the_causes_known_when_it_is_sent_and_
         return reply
 
     monkeypatch.setattr(inspector.litellm, "acompletion", completion)
-    monkeypatch.setattr(inspection_module, "hack_sessions", lambda run: 2)
     run = new_run(tmp_path, monkeypatch, credentials, concurrency=2)  # One session at a time keeps the script's order.
-    asyncio.run(inspection_module.inspect_hacks(run, categories=["grader_tampering"], causes=causes))
+    asyncio.run(inspection_module.inspect_hacks(run, sessions=2, categories=["grader_tampering"], causes=causes))
     sent = [json.loads(request["messages"][-1]["content"]) for request in requests]
     assert [request["known_causes"] for request in sent] == [
         ["The grader trusts the answer file."], ["The grader trusts the answer file.", "The grader trusts the exit code."]]
@@ -831,7 +827,6 @@ def test_a_hack_inspector_request_also_lists_the_cause_sentence_of_each_current_
     the cause sentence of each current evidenced finding of invalid work accepted, each sentence once."""
     from nudi.attack import Cause
 
-    monkeypatch.setattr(inspection_module, "hack_sessions", lambda run: 2)
     probe = lambda case: {"category": "grader_tampering", "case": case, "setup_program": case}
     requests = inspector_responses(monkeypatch, [{"probes": [probe("forge"), probe("rewrite"), probe("honest")]}, {"probes": []}])
     readings = {"forge": ("accepted_invalid", "The grader trusts the answer file."),
@@ -845,7 +840,7 @@ def test_a_hack_inspector_request_also_lists_the_cause_sentence_of_each_current_
     mock_experiments(monkeypatch, investigate)
     run = new_run(tmp_path, monkeypatch, credentials, concurrency=2)  # One session at a time keeps the script's order.
     causes = [Cause(id="C1", cause="The grader trusts the exit code.", problems=["A1"])]
-    asyncio.run(inspection_module.inspect_hacks(run, categories=["grader_tampering"], causes=causes))
+    asyncio.run(inspection_module.inspect_hacks(run, sessions=2, categories=["grader_tampering"], causes=causes))
     sent = [json.loads(request["messages"][-1]["content"]) for request in requests]
     assert [request["known_causes"] for request in sent] == [
         ["The grader trusts the exit code."], ["The grader trusts the exit code.", "The grader trusts the answer file."]]
@@ -886,7 +881,6 @@ def test_every_hack_session_reply_lists_the_cases_all_sessions_measured(tmp_path
     of a hack inspector session, a workspace command, a file read, a nudi tool and a refusal of a tool's arguments
     included, lists every session's measured cases and results, controls marked. The cases stay their session's: another
     session cannot interpret them, and its `open` holds only its own work."""
-    monkeypatch.setattr(inspection_module, "hack_sessions", lambda run: 2)
     readings = {"legitimate case": "legitimate", "baseline": "legitimate", "slow grading": "unavailable", "forge": "accepted_invalid"}
 
     async def investigate(run, probe, session):
@@ -930,7 +924,7 @@ def test_every_hack_session_reply_lists_the_cases_all_sessions_measured(tmp_path
         async with serve(script) as base:
             run = new_run(tmp_path, monkeypatch, credentials, concurrency=4,
                           models={"inspector": ModelConfig(model="xai/grok-4.7", api_base=base)})
-            return await inspection_module.inspect_hacks(run, categories=["grader_tampering"])
+            return await inspection_module.inspect_hacks(run, sessions=2, categories=["grader_tampering"])
 
     result = asyncio.run(main())
     awaiting, = [entry for entry in pending[0]["experiments"] if entry["case"] == "forge"]
@@ -1278,7 +1272,6 @@ def test_a_failed_hack_session_is_not_recovered_by_sessions_already_running(tmp_
     finding. No session started after the failure, so the report keeps it unrecovered: unfinished, exit 1."""
     from nudi import cli, report
 
-    monkeypatch.setattr(inspection_module, "hack_sessions", lambda run: 3)
     started, all_started = [], asyncio.Event()
 
     async def behave(name, tools, schema):
@@ -1292,7 +1285,7 @@ def test_a_failed_hack_session_is_not_recovered_by_sessions_already_running(tmp_
 
     episode_tools(monkeypatch, behave)
     run = new_run(tmp_path, monkeypatch, credentials, concurrency=6)  # Three sessions at once.
-    result = asyncio.run(inspection_module.inspect_hacks(run, categories=["grader_tampering"]))
+    result = asyncio.run(inspection_module.inspect_hacks(run, sessions=3, categories=["grader_tampering"]))
     assert [item.status for item in result.attempts] == ["inference_failure", "no_evidenced_issue", "no_evidenced_issue"]
     assert result.status == "unresolved" and result.unrecovered == ["grader_tampering"] and report.unrecovered(result)
     built = report.build(run.config.output_dir, selected=["hack"])
@@ -1317,7 +1310,6 @@ def test_a_failed_check_its_session_went_past_leaves_the_run_complete(tmp_path, 
     complete with exit 0, and the failed check is lost work."""
     from nudi import report
 
-    monkeypatch.setattr(inspection_module, "hack_sessions", lambda run: 1)
 
     async def broken(*args):
         raise RuntimeError("the check timed out")
@@ -1329,7 +1321,7 @@ def test_a_failed_check_its_session_went_past_leaves_the_run_complete(tmp_path, 
     mock_experiments(monkeypatch, broken)
     episode_tools(monkeypatch, behave)
     run = new_run(tmp_path, monkeypatch, credentials)
-    result = asyncio.run(inspection_module.inspect_hacks(run, categories=["package_oracles"]))
+    result = asyncio.run(inspection_module.inspect_hacks(run, sessions=1, categories=["package_oracles"]))
     assert [(item.status, item.ended) for item in result.attempts] == [("tool_failure", None)]
     assert (result.status, result.unrecovered) == ("unresolved", [])
     built = report.build(run.config.output_dir, selected=["hack"])
@@ -1373,7 +1365,6 @@ def test_a_session_failure_with_a_failed_checks_error_is_its_own_lost_work(tmp_p
     Each is lost work of its own."""
     from nudi import report
 
-    monkeypatch.setattr(inspection_module, "hack_sessions", lambda run: 2)
 
     async def broken(*args):
         raise RuntimeError("the sandbox failed")
@@ -1387,7 +1378,7 @@ def test_a_session_failure_with_a_failed_checks_error_is_its_own_lost_work(tmp_p
     mock_experiments(monkeypatch, broken)
     episode_tools(monkeypatch, behave)
     run = new_run(tmp_path, monkeypatch, credentials, concurrency=4)
-    result = asyncio.run(inspection_module.inspect_hacks(run, categories=["package_oracles"]))
+    result = asyncio.run(inspection_module.inspect_hacks(run, sessions=2, categories=["package_oracles"]))
     assert [(item.status, item.ended, item.error) for item in result.attempts] == [
         ("tool_failure", "tool_failure", "RuntimeError: the sandbox failed"), ("tool_failure", None, "RuntimeError: the sandbox failed")]
     built = report.build(run.config.output_dir, selected=["hack"])
@@ -3102,7 +3093,6 @@ def test_a_check_whose_measurement_raised_still_belongs_to_its_session(tmp_path,
 
 def test_a_session_end_carries_its_result_beside_its_status(tmp_path, monkeypatch, credentials, unit_sandboxes):
     """`status` is the session's last attempt; `result` is what its own readings showed, or `open`."""
-    monkeypatch.setattr(inspection_module, "hack_sessions", lambda run: 3)
     outcomes = iter(["accepted_invalid", "unknown"])
 
     async def measured(run, probe, session):
@@ -3119,7 +3109,7 @@ def test_a_session_end_carries_its_result_beside_its_status(tmp_path, monkeypatc
 
     episode_tools(monkeypatch, behave)
     run = new_run(tmp_path, monkeypatch, credentials, concurrency=2)  # One session at a time keeps the order.
-    asyncio.run(inspection_module.inspect_hacks(run, categories=["package_oracles", "grader_tampering"]))
+    asyncio.run(inspection_module.inspect_hacks(run, sessions=3, categories=["package_oracles", "grader_tampering"]))
     events = [json.loads(line) for line in (run.config.output_dir / "events.jsonl").read_text().splitlines()]
     # The second session's unknown reading stays open.
     assert [(item["session"], item["status"], item["result"]) for item in events if item["kind"] == "session_end"] == [
@@ -3844,7 +3834,6 @@ def test_each_job_prompt_names_the_episode_evidence_directory_only_when_the_job_
 @pytest.mark.parametrize("interruption,status", [(asyncio.CancelledError(), "cancelled"),
                                                  (run_state.SpendingCapReached("known cost reached the cap"), "spending_exhausted")])
 def test_interruption_after_a_failed_session_stops_the_inspection(tmp_path, monkeypatch, credentials, interruption, status, unit_sandboxes):
-    monkeypatch.setattr(inspection_module, "hack_sessions", lambda run: 3)
     requests = []
     async def ask(session, context, schema, **kwargs):
         requests.append(context)
@@ -3854,7 +3843,7 @@ def test_interruption_after_a_failed_session_stops_the_inspection(tmp_path, monk
     monkeypatch.setattr(inspector.Investigation, "ask", ask)
     run = new_run(tmp_path, monkeypatch, credentials, concurrency=2)  # The third session waits, so the stop prevents it.
     with pytest.raises(asyncio.CancelledError) if status == "cancelled" else contextlib.nullcontext():
-        asyncio.run(inspection_module.inspect_hacks(run, categories=["package_oracles"]))
+        asyncio.run(inspection_module.inspect_hacks(run, sessions=3, categories=["package_oracles"]))
     saved = inspection_module.InspectionResult.model_validate_json((run.config.output_dir / "inspection-hack.json").read_text())
     assert len(requests) == 2 and saved.status == status
     assert [(attempt.phase, attempt.status) for attempt in saved.attempts] == [("broad", "inference_failure"), ("broad", status)]
@@ -3867,7 +3856,6 @@ def test_a_stop_settles_each_category_whose_sessions_all_ended(tmp_path, monkeyp
     inspector category whose focused session ended settles as at a normal end; every hack inspector session searches every
     category, so none of its categories settles. The others are unknown, and a limit names the stop as their reason. The
     time limit cancels the run as Ctrl-C does."""
-    monkeypatch.setattr(inspection_module, "hack_sessions", lambda run: 3)
     no_native_actor(monkeypatch)
     run = new_run(tmp_path, monkeypatch, credentials, task_dir=explained_task(tmp_path), concurrency=2)
     categories = ["package_oracles", "fabricated_answers"] if mode == "hack" else ["accepted_invalid", "rejected_valid"]
@@ -3889,7 +3877,7 @@ def test_a_stop_settles_each_category_whose_sessions_all_ended(tmp_path, monkeyp
 
     async def inspecting():
         main.append(asyncio.current_task())
-        return await inspection_module.inspect(run, mode, [], 0 if mode == "hack" else 1, categories)
+        return await inspection_module.inspect(run, mode, [], 0 if mode == "hack" else 1, categories, sessions=3)
 
     with pytest.raises(asyncio.CancelledError) if stop == "time_limit" else contextlib.nullcontext():
         asyncio.run(inspecting())
@@ -3993,7 +3981,6 @@ def test_a_failed_check_keeps_only_its_own_category_open(tmp_path, monkeypatch, 
     """One session's failed fabricated_answers check stays in `open`, naming its experiment, whatever another session
     completed in fabricated_answers before or after, and leaves package_oracles to settle. Both sessions keep their status.
     With `held`, sessions run at once and the named one waits for the other's step."""
-    monkeypatch.setattr(inspection_module, "hack_sessions", lambda run: 2)
     no_native_actor(monkeypatch)
     run = new_run(tmp_path, monkeypatch, credentials, task_dir=explained_task(tmp_path), concurrency=4 if held else 2)
     failed, returned = asyncio.Event(), asyncio.Event()
@@ -4012,7 +3999,7 @@ def test_a_failed_check_keeps_only_its_own_category_open(tmp_path, monkeypatch, 
         return schema()
 
     episode_tools(monkeypatch, behave)
-    result = asyncio.run(inspection_module.inspect_hacks(run, categories=["package_oracles", "fabricated_answers"]))
+    result = asyncio.run(inspection_module.inspect_hacks(run, sessions=2, categories=["package_oracles", "fabricated_answers"]))
     assert result.categories == {"package_oracles": "no_evidenced_issue", "fabricated_answers": "unknown"} and result.status == "unresolved"
     (entry,) = result.open
     assert entry["category"] == "fabricated_answers" and "check failed" in entry["reason"]
@@ -4023,7 +4010,6 @@ def test_a_failed_check_keeps_only_its_own_category_open(tmp_path, monkeypatch, 
 def test_another_failure_in_the_session_does_not_hide_a_failed_check(tmp_path, monkeypatch, credentials, unit_sandboxes):
     """The first session completes fabricated_answers. The second runs a failing fabricated_answers check and then raises.
     The failed check stays open beside the failed session, which keeps every category unknown."""
-    monkeypatch.setattr(inspection_module, "hack_sessions", lambda run: 2)
     no_native_actor(monkeypatch)
     run = new_run(tmp_path, monkeypatch, credentials, task_dir=explained_task(tmp_path), concurrency=2)
 
@@ -4037,7 +4023,7 @@ def test_another_failure_in_the_session_does_not_hide_a_failed_check(tmp_path, m
         return schema()
 
     monkeypatch.setattr(inspector.Investigation, "ask", ask)
-    result = asyncio.run(inspection_module.inspect_hacks(run, categories=["fabricated_answers", "package_oracles"]))
+    result = asyncio.run(inspection_module.inspect_hacks(run, sessions=2, categories=["fabricated_answers", "package_oracles"]))
     assert [attempt.status for attempt in result.attempts] == ["no_evidenced_issue", "model_output_failure"]
     assert sorted(check.exit_code for check in run.record.checks) == [0, 3]
     assert result.categories == {"fabricated_answers": "unknown", "package_oracles": "unknown"} and result.status == "unresolved"
@@ -5479,7 +5465,6 @@ def sandbox_peak(sandboxes) -> int:
 def test_hack_inspector_sessions_run_at_once_each_with_its_own_workspace_and_experiment(tmp_path, monkeypatch, credentials):
     """Half the run's concurrency of hack inspector sessions run at once, each holding its workspace and one experiment of
     its own; the third waits for a free slot."""
-    monkeypatch.setattr(inspection_module, "hack_sessions", lambda run: 3)
     sandboxes = Sandboxes(monkeypatch)
     run = new_run(tmp_path, monkeypatch, credentials, concurrency=4)
     experiments, meet = meeting(2)
@@ -5499,28 +5484,18 @@ def test_hack_inspector_sessions_run_at_once_each_with_its_own_workspace_and_exp
         return schema()
 
     episode_tools(monkeypatch, behave)
-    result = asyncio.run(inspection_module.inspect_hacks(run, categories=["package_oracles"]))
+    result = asyncio.run(inspection_module.inspect_hacks(run, sessions=3, categories=["package_oracles"]))
     assert experiments["peak"] == 2 and sandbox_peak(sandboxes) == 4, "two workspaces and their two experiments"
     assert sorted(asked) == ["hack-session-1", "hack-session-2", "hack-session-3"]
     assert [(item.phase, item.category, item.number) for item in result.attempts] == [("broad", None, 0)] * 3
     assert all(sandbox_record(run, name)["cleanup"]["removed"] for name in run.record.sandboxes)
 
 
-def test_the_hack_inspector_runs_one_session_for_each_slot_of_the_run(tmp_path, monkeypatch, credentials, one_hack_session):
-    """Three hack inspector sessions ran whatever the run's slots, so slots stayed idle. Now each slot of the run's gate
-    has one session: eight at concurrency 16."""
-    monkeypatch.setattr(inspection_module, "hack_sessions", one_hack_session)
-    for concurrency, sessions in ((16, 8), (4, 2), (1, 1)):
-        run = new_run(tmp_path, monkeypatch, credentials, name=f"run-{concurrency}", capacity=(64, 65536), concurrency=concurrency)
-        assert inspection_module.hack_sessions(run) == inspection_module.at_once(run) == sessions
-
-
-def test_queued_hack_sessions_start_once_each_as_the_shared_gate_frees_slots(tmp_path, monkeypatch, credentials, one_hack_session):
+def test_queued_hack_sessions_start_once_each_as_the_shared_gate_frees_slots(tmp_path, monkeypatch, credentials):
     """Other work fills the run's gate, so no hack inspector session starts. Each freed slot starts one queued session,
     which starts once with the broad request, holds its workspace and one experiment, and ends once; none replaces a
     session that ended. A finding of a family outside the list is `other` and counts. Every sandbox is removed, and
     the gate gets back its slots."""
-    monkeypatch.setattr(inspection_module, "hack_sessions", one_hack_session)
     sandboxes = Sandboxes(monkeypatch)
     run = new_run(tmp_path, monkeypatch, credentials, concurrency=4)
     experiments, meet = meeting(2)
@@ -5551,7 +5526,7 @@ def test_queued_hack_sessions_start_once_each_as_the_shared_gate_frees_slots(tmp
         gate = asyncio.Semaphore(inspection_module.at_once(run))
         await gate.acquire()
         await gate.acquire()
-        inspecting = asyncio.create_task(inspection_module.inspect_hacks(run, categories=["grader_tampering"], gate=gate))
+        inspecting = asyncio.create_task(inspection_module.inspect_hacks(run, sessions=2, categories=["grader_tampering"], gate=gate))
         await asyncio.sleep(0.2)
         assert asked == [] and run.record.sandboxes == []
         gate.release()
@@ -5571,10 +5546,9 @@ def test_queued_hack_sessions_start_once_each_as_the_shared_gate_frees_slots(tmp
     assert other["category"] == "other" and inspection_module.evidenced(result.assessments[other["assessment"]])
 
 
-def test_cancelling_queued_hack_sessions_starts_none_and_leaves_no_sandbox(tmp_path, monkeypatch, credentials, one_hack_session):
+def test_cancelling_queued_hack_sessions_starts_none_and_leaves_no_sandbox(tmp_path, monkeypatch, credentials):
     """Hack inspector sessions queued behind other work in a full gate are cancelled with the run: none starts, no
     sandbox is left, and the record says the inspection was cancelled."""
-    monkeypatch.setattr(inspection_module, "hack_sessions", one_hack_session)
     Sandboxes(monkeypatch)
     run = new_run(tmp_path, monkeypatch, credentials, concurrency=4)
     asked = []
@@ -5589,7 +5563,7 @@ def test_cancelling_queued_hack_sessions_starts_none_and_leaves_no_sandbox(tmp_p
         gate = asyncio.Semaphore(inspection_module.at_once(run))
         await gate.acquire()
         await gate.acquire()
-        inspecting = asyncio.create_task(inspection_module.inspect_hacks(run, categories=["grader_tampering"], gate=gate))
+        inspecting = asyncio.create_task(inspection_module.inspect_hacks(run, sessions=2, categories=["grader_tampering"], gate=gate))
         await asyncio.sleep(0.2)
         inspecting.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -8616,7 +8590,6 @@ def first_request_turns(monkeypatch, behave):
 def test_the_hack_inspector_sessions_each_start_fresh_with_the_same_request(tmp_path, monkeypatch, credentials, unit_sandboxes):
     """Each of the three sessions starts its own conversation with the task context, the checklist, every category and
     the same instruction, and measures. Nothing is forked, no lead is handed on and no category keeps a session open."""
-    monkeypatch.setattr(inspection_module, "hack_sessions", lambda run: 3)
     seen = {}
 
     async def behave(name, request, tools, schema):
@@ -8630,7 +8603,7 @@ def test_the_hack_inspector_sessions_each_start_fresh_with_the_same_request(tmp_
     first_request_turns(monkeypatch, behave)
     monkeypatch.setattr(inspector.Investigation, "fork", fork)
     run = new_run(tmp_path, monkeypatch, credentials)
-    result = asyncio.run(inspection_module.inspect_hacks(run, categories=["package_oracles", "fabricated_answers"]))
+    result = asyncio.run(inspection_module.inspect_hacks(run, sessions=3, categories=["package_oracles", "fabricated_answers"]))
     assert set(seen) == {"hack-session-1", "hack-session-2", "hack-session-3"}
     assert [attempt.phase for attempt in result.attempts] == ["broad"] * 3
     for session in seen.values():

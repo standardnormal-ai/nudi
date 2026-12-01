@@ -20,9 +20,6 @@ def no_retry(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def one_hack_session(monkeypatch):
-    """A scripted model plays one hack inspector session, unless a test sets the number of sessions. Returns the count a
-    run gives, for a test that restores it."""
+    """A scripted model plays one hack inspector session, unless a test sets the number of sessions."""
     from nudi import inspection
-    count = inspection.hack_sessions
-    monkeypatch.setattr(inspection, "hack_sessions", lambda run: 1)
-    return count
+    monkeypatch.setitem(inspection.inspect_hacks.__kwdefaults__, "sessions", 1)
