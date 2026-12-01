@@ -1929,10 +1929,12 @@ def lost(report: dict) -> dict[str, list[str]]:
         inspection = report["inspections"].get(f"{step}_inspector") or {}
         rows = [row for row in inspection.get("experiments", []) if row.get("status") in FAILURES]
         sessions = {}
-        for item in inspection.get("attempts", []):
+        # Each hack inspector broad session is a search of its own; another search is its phase's and category's or episode's.
+        for index, item in enumerate(inspection.get("attempts", [])):
             if item["ended"] in FAILURES:
-                sessions.setdefault((item["phase"], item.get("category") or item.get("episode")), []).append(item)
-        for (phase, of), items in sessions.items():
+                apart = step == "hack" and item["phase"] == "broad"
+                sessions.setdefault((item["phase"], item.get("category") or item.get("episode"), index * apart), []).append(item)
+        for (phase, of, _), items in sessions.items():
             how = (f"because {FAILURE_REASONS[items[0]['ended']]}" if len(items) == 1
                    else "in " + " and ".join(f"attempt {item['number']} because {FAILURE_REASONS[item['ended']]}" for item in items))
             where = f" ({of.replace('_', ' ')})" if of else ""
