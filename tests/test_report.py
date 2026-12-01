@@ -760,6 +760,18 @@ def test_an_earlier_reading_stays_listed_and_names_the_later_reading_that_supers
     assert "- grader_inspector: accepted_invalid" in lines
 
 
+def test_a_replaced_reading_names_the_check_of_the_reading_that_replaced_it(tmp_path):
+    """A later experiment replaced an unknown reading's experiment: report.md names the replacement reading's own check."""
+    run = RunDir(tmp_path)
+    graded = run.episode(rewards={"reward": 1.0})
+    run.label(graded, "unknown", checked(graded, "check-0000", "summary", "unknown"),
+              checked(graded, "check-0001", "summary", "supported", outcome="legitimate"))
+    run.grader.experiments = [experiment(0, "accepted_invalid", "check-0000") | {"episode": graded},
+                              experiment(1, "accepted_invalid", "check-0001") | {"episode": graded, "replaces": "experiment-0000"}]
+    lines = report.markdown(run.report()).splitlines()
+    assert any(line.startswith("- grader_inspector inconclusive, superseded by the later legitimate reading of check-0001: ") for line in lines)
+
+
 def test_the_evidenced_count_reads_only_the_latest_reading_of_each_check(tmp_path):
     """A check read twice counts once: a superseded reading stays listed but is not counted."""
     run = RunDir(tmp_path)
