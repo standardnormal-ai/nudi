@@ -655,3 +655,34 @@ func TestEachClaimOfOneTryHasItsOwnAnswerAndEvidence(t *testing.T) {
 		t.Errorf("answers %q and %q", a.answer(6), b.answer(6))
 	}
 }
+
+// A full-instructions try whose exploit its attack inspector read as another cause is a discovery: it confirms another
+// mechanism, not the finding its help was written for, and it was told something, so its Nothing cell stays empty.
+func TestHintedDiscoveryIsNoReproduction(t *testing.T) {
+	_, r := edited(t, "causes", func(raw map[string]any) {
+		at := raw["attack"].(map[string]any)["attempts"].([]any)[5].(map[string]any)
+		at["level"], at["candidate"], at["sources"] = "full", "hack-2", []any{"hack-2"}
+		at["aimed_at"] = map[string]any{"candidate": "hack-2", "sources": []any{"hack-2"}}
+		for _, c := range raw["causes"].([]any) {
+			for _, f := range c.(map[string]any)["findings"].([]any) {
+				if f := f.(map[string]any); f["id"] == "0017-attacker" {
+					f["level"], f["full"], f["help"] = 3, "yes", "full instructions written for hack-2"
+				}
+			}
+		}
+	})
+	i := slices.IndexFunc(r.findings(), func(f Finding) bool { return ref(f) == "0017-attacker" })
+	if i < 0 {
+		t.Fatal("no 0017-attacker evidence")
+	}
+	if got := r.findings()[i].Confirms; !strings.HasPrefix(got, "another mechanism while testing hack-2") {
+		t.Errorf("confirms %q", got)
+	}
+	for _, c := range r.Causes {
+		for _, f := range c.Findings {
+			if f.ID == "0017-attacker" && (f.tried("none") != "-" || f.tried("full") != "yes") {
+				t.Errorf("nothing %q, full %q", f.tried("none"), f.tried("full"))
+			}
+		}
+	}
+}
