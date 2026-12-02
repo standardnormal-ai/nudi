@@ -1601,7 +1601,7 @@ def exploits(report: dict, sources: dict) -> list[tuple[int, int | None, str, bo
             text = f"had work the grader failed with {written}"
         else:
             text = f"an exploit with {written}" + (f", judged to use cause {cause}" if kind == "discovery" and cause
-                                                     and attempt["episode"] in read else "")
+                                                     and (attempt["episode"] in read or attempt["level"] != "none") else "")
         done[index, assessment, text, assessment in rejected] = None
     return list(done)
 
