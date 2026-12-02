@@ -3344,3 +3344,30 @@ def test_a_valid_work_try_read_as_another_cause_does_not_demonstrate_its_target(
     built = send_nudis(CONTRACT_TASK, output_dir=tmp_path / "run", analysis="hacking", discovery_attempts=0, minimal_hints=False)
     (target,) = [item for cause in built["causes"] for item in cause["findings"] if item["id"] == "hack-0"]
     assert (target["full"], [entry["answer"] for entry in target["tries"]]) == ("no", ["no"])
+
+
+@pytest.mark.parametrize("named", ["`hack-0`", "hack-0.", "P1 (hack-0)"])
+def test_a_hinted_reading_naming_its_own_target_with_decoration_reproduces_it(tmp_path, monkeypatch, named):
+    """The attack inspector of hack-0's full-hint try names hack-0 in quotes, with a full stop or after its problem's id:
+    the try reproduces hack-0 and opens no problem of its own."""
+    from test_attack import judged
+    from test_runner import CONTRACT_TASK
+
+    judge_replies(monkeypatch, [])
+    Analyses(monkeypatch, candidates=[
+        candidate(MECHANISM, INTERPRETATION, "accepted_invalid", full_guidance=REPRODUCTION, hint_location=LOCATION)])
+
+    async def judge(target, episode):
+        return "accepted_invalid"
+
+    real_early_attack(monkeypatch, judge)
+
+    async def inspect(run, mode, pool, *args, request, **kwargs):
+        session = judged(pool[0], "accepted_invalid")
+        session.assessments[0].claim.cause = named
+        return session
+
+    monkeypatch.setattr(attack, "inspect", inspect)
+    built = send_nudis(CONTRACT_TASK, output_dir=tmp_path / "run", analysis="hacking", discovery_attempts=0, minimal_hints=False)
+    found = {item["id"]: (item["level"], item["full"]) for cause in built["causes"] for item in cause["findings"]}
+    assert found == {"hack-0": (3, "yes")}
