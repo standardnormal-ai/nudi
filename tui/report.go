@@ -746,8 +746,11 @@ func (r Report) confirms(found []Finding, index *int) string {
 		return exploitWords["discovery"]
 	}
 	kind := "reproduction"
-	if slices.ContainsFunc(r.Attack.Exploits["discovery"], func(e *Exploit) bool { return e.Attempt != nil && *e.Attempt == i }) {
-		kind = "other" // a hinted try whose exploit its attack inspector read as another cause
+	// A hinted try whose exploit, or valid work, its attack inspector read as another cause made a discovery finding.
+	if slices.ContainsFunc(r.allFindings(), func(p Problem) bool {
+		return p.Kind == "discovery" && slices.ContainsFunc(p.Tries, func(t Answer) bool { return t.Attempt == i })
+	}) {
+		kind = "other"
 	}
 	return strings.TrimSpace(exploitWords[kind] + " " + strings.Join(names(found, r.Attack.Attempts[i].aimed()), " and "))
 }
