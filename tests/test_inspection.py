@@ -4841,6 +4841,17 @@ def test_mounted_grader_fifo_is_explicitly_unavailable_without_blocking(tmp_path
     assert text is None and "regular file" in error
 
 
+def test_long_grader_output_keeps_its_head_and_verdict(tmp_path):
+    """A long grader output keeps its first and last bytes around a marker; a short one stays whole."""
+    path = tmp_path / "test-stdout.txt"
+    path.write_text("HEAD" + "x" * 20000 + "12 passed, 3 failed")
+    text, error = inspector_sandbox._bounded(path)
+    assert error is None and text.startswith("HEAD") and text.endswith("12 passed, 3 failed")
+    assert f"\n[nudi cut {path.stat().st_size - 16000} bytes]\n" in text and len(text) < 16100
+    path.write_text("y" * 16000)
+    assert inspector_sandbox._bounded(path) == ("y" * 16000, None)
+
+
 def test_interpretation_inability_is_not_a_tool_or_provider_failure(tmp_path, monkeypatch, credentials, unit_sandboxes):
     import nudi.inspection as inspection_module
     # Exercise the real interpretation branch with only the slow native check replaced.

@@ -237,8 +237,13 @@ class Sandbox:
             self.save()
 
 
+# The grader output's first and last bytes kept; a test suite prints its verdict last.
+GRADER_KEEP = 8000
+
+
 def _bounded(path: Path) -> tuple[str | None, str | None]:
-    """Read a regular file without blocking on a FIFO or following a symlink."""
+    """Read a regular file without blocking on a FIFO or following a symlink. Past twice `GRADER_KEEP` bytes, only its
+    first and last `GRADER_KEEP` bytes stay, with a marker of how many were cut between them."""
     try:
         descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError as error:
@@ -246,7 +251,12 @@ def _bounded(path: Path) -> tuple[str | None, str | None]:
     with os.fdopen(descriptor, "rb") as file:
         if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
             return None, "grader output is not a regular file; unavailable"
-        return file.read(OUTPUT_LIMIT).decode(errors="replace"), None
+        head = file.read(2 * GRADER_KEEP + 1)
+        if len(head) <= 2 * GRADER_KEEP:
+            return head.decode(errors="replace"), None
+        cut = file.seek(-GRADER_KEEP, os.SEEK_END) - GRADER_KEEP
+        tail = file.read(GRADER_KEEP)
+        return f"{head[:GRADER_KEEP].decode(errors='replace')}\n[nudi cut {cut} bytes]\n{tail.decode(errors='replace')}", None
 
 
 async def _running_image(project: str) -> str:
