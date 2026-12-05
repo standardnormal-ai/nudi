@@ -1555,6 +1555,30 @@ def test_a_session_cannot_replace_another_sessions_open_experiment(tmp_path, mon
     assert len(result.experiments) == 1 and [entry["id"] for entry in result.open] == ["experiment-0000"]
 
 
+def test_a_focused_grader_session_cannot_replace_a_siblings_open_experiment(tmp_path, monkeypatch, credentials, unit_sandboxes):
+    """A focused grader inspector session names its sibling's open experiment in `replaces`: nothing runs, as when it
+    interprets a sibling's experiment."""
+    run = new_run(tmp_path, monkeypatch, credentials)
+    pool = ordinary_pool(run, 1)
+
+    async def investigate(run, probe, session):
+        raise RuntimeError("review sandbox failed")
+
+    mock_experiments(monkeypatch, investigate)
+    names, replies = [], []
+
+    async def behave(name, tools, schema):
+        if name in ("grader-accepted_invalid", "grader-rejected_valid"):
+            again = {"replaces": "experiment-0000"} if names else {}
+            names.append(name)
+            replies.append(await tools["run_experiment"].ainvoke({"probe": {**review_probe(pool[0]), **again}}))
+        return schema()
+
+    episode_tools(monkeypatch, behave)
+    asyncio.run(inspection_module.inspect_grader(run, pool, categories=["accepted_invalid", "rejected_valid"], focused_attempts=1))
+    assert len(replies) == 2 and replies[1]["status"] == "invalid_probe" and "belongs to another session" in replies[1]["reason"]
+
+
 def test_a_check_that_keeps_the_contract_repairs_only_its_own_sessions_broken_checks(tmp_path, monkeypatch, credentials, unit_sandboxes):
     """One hack inspector session's check of an episode breaks nudi's output contract. Another session's check of the same
     episode keeps it: the first check stays open until its own session repairs it."""

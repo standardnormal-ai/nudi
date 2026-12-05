@@ -1312,8 +1312,8 @@ async def inspect(run, mode: str, pool: list[str], focused_attempts: int, catego
         package = probe.get("setup_program") is not None
         if named := probe.get("replaces"):
             earlier = next((row for row in report.experiments if row["id"] == named), None)
-            # A hack inspector session acts only on its own experiments, as interpret_experiment refuses a peer's.
-            if mode == "hack" and earlier is not None and earlier.get("session") not in (state.name, state.parent):
+            # A session acts only on its own experiments and its parent's, as interpret_experiment refuses another's.
+            if earlier is not None and earlier.get("session") not in (state.name, state.parent):
                 return {"status": "invalid_probe", "reason": f"`replaces` names {named}, which belongs to another session",
                         "instruction": "Nothing ran. Name your own experiment that `open` lists in `replaces`, or none."}
             if (earlier is None or earlier["category"] != (target if mode != "hack" or target in HACK_CATEGORIES else "other")
