@@ -290,8 +290,8 @@ async def sandbox(run, purpose: str, *, copy=None, definition: bool = False, art
     """Start a fresh sandbox of a copy of the run's task, then always remove it.
 
     With `copy`, a `StateCopy`, it starts from that copy instead, from an empty environment
-    directory without uploads, and only a workspace gets the package; on Docker the running container's image
-    must be the copy's. With `definition`, it starts the task's separate verifier environment
+    directory without uploads; on Docker the running container's image
+    must be the copy's. Only a workspace gets the package. With `definition`, it starts the task's separate verifier environment
     when the task has one. Only a sandbox of the task's own environment merges its
     environment/docker-compose.yaml, as Harbor's Docker environment does, and runs its
     `[environment].healthcheck` after start, as Harbor's trial does; a copy or a definition
@@ -410,8 +410,8 @@ async def sandbox(run, purpose: str, *, copy=None, definition: bool = False, art
             box.save()
             if record.image != copy.image:
                 raise RuntimeError(f"the sandbox runs image {record.image}, not {copy.id}'s image {copy.image}")
-        # A check reads only its copy; a workspace from a copy still gets the complete task sources.
-        if copy is None or purpose == "workspace":
+        # Only the Inspector's own workspace reads the sources; as in a real episode, setup and graded code never see them.
+        if purpose == "workspace":
             await box.upload_dir(package, PACKAGE)
         await box.upload_text(RUNNER_SCRIPT, RUNNER)
         yield box

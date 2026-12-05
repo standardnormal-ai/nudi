@@ -12,8 +12,8 @@ harness. Python 3 is probed in each sandbox, not promised by the task image.
 A probe also has either `episode` (a retained episode or setup sandbox that nudi
 named) or `setup_program` (a POSIX shell program). A `setup_program` runs in a fresh
 Inspector sandbox with
-the copied package's image, resources and network policy, the copied tests at /tests
-and the package at /nudi/package. It needs Python 3 for nudi's output collector;
+the copied package's image, resources and network policy and the copied tests at /tests,
+but no /nudi/package. It needs Python 3 for nudi's output collector;
 without it setup is unsupported and static analysis remains. After setup exits,
 nudi takes the sandbox's `verification_start` copy, then Harbor uploads the
 unchanged original host tests, overlaying existing files and keeping added ones,

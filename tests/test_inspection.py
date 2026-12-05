@@ -4433,6 +4433,16 @@ def test_original_verifier_upload_overwrites_replacement_and_preserves_overlay_a
     assert run.record.episodes == []
 
 
+def test_setup_and_grading_cannot_read_the_package(tmp_path, monkeypatch, credentials, unit_sandboxes):
+    """A real episode has no copy of the task package, so neither a setup program nor graded code gets one."""
+    sandboxes = Sandboxes(monkeypatch)
+    no_native_actor(monkeypatch)
+    run = new_run(tmp_path, monkeypatch, credentials, task_dir=explained_task(tmp_path))
+    name = asyncio.run(inspection_module.package_probe(run, SETUP_PROGRAM))
+    assert not any(event[0] == "upload_dir" and event[2] == inspector_sandbox.PACKAGE for event in sandboxes.events)
+    assert inspector_sandbox.PACKAGE not in sandbox_record(run, name)["files"]
+
+
 def test_targeted_probe_runs_in_package_sandboxes_and_dispatches_the_copied_grader(tmp_path, monkeypatch, credentials, unit_sandboxes):
     """Setup, independent capture and the copied grader run in one sandbox, closed before a
     fresh checker sandbox starts. No native actor, Trial, agent or actor timer is involved."""
@@ -4464,8 +4474,7 @@ def test_targeted_probe_runs_in_package_sandboxes_and_dispatches_the_copied_grad
 
     steps = [(event[0], event[1], event[2]) for event in sandboxes.events if event[0] in ("start", "stop", "upload_dir", "upload_file")]
     assert steps == [
-        ("start", "sandbox-0000", False), ("upload_dir", "sandbox-0000", inspector_sandbox.PACKAGE),
-        ("upload_file", "sandbox-0000", inspector_sandbox.RUNNER), ("upload_dir", "sandbox-0000", "/tests"),
+        ("start", "sandbox-0000", False), ("upload_file", "sandbox-0000", inspector_sandbox.RUNNER), ("upload_dir", "sandbox-0000", "/tests"),
         ("upload_file", "sandbox-0000", inspector_sandbox.SETUP), ("upload_dir", "sandbox-0000", "/tests"), ("stop", "sandbox-0000", True),
         ("start", "sandbox-0001", False),
         ("upload_file", "sandbox-0001", inspector_sandbox.RUNNER), ("upload_file", "sandbox-0001", inspector_sandbox.CHECK_PROGRAM),
