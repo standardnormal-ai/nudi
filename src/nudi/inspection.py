@@ -932,6 +932,9 @@ def brief(receipt: dict) -> dict:
                   if grader.get(key) is not None})
     if setup := setup_commands(receipt):
         reply["setup"] = {name: setup[-1][name] for name in ("exit_code", "output")}
+    # A separate verifier grades only what was collected; a declared answer it never received is not the setup's output.
+    if failed := [entry["source"] for entry in receipt.get("source", {}).get("artifact_manifest") or [] if entry.get("status") == "failed"]:
+        reply["failed_collection"] = failed
     return reply
 
 

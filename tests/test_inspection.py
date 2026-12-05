@@ -7869,6 +7869,13 @@ def test_a_separate_verifier_probe_grades_in_the_verifier_environment_with_the_d
     assert receipt["episode"] == "sandbox-0003"
 
 
+def test_a_reply_says_which_declared_answer_the_separate_verifier_never_received():
+    """The reply drops the sandbox records but keeps a failed collection, so missing work is not read as the setup's."""
+    manifest = [{"source": "/app/answer.txt", "status": "failed"}, {"source": "/logs/artifacts", "status": "empty"}]
+    assert inspection_module.brief({"id": "experiment-0000", "source": {"artifact_manifest": manifest}}) == {
+        "id": "experiment-0000", "failed_collection": ["/app/answer.txt"]}
+
+
 def separate_task(tmp_path) -> Path:
     task = tmp_path / "task"
     shutil.copytree(SEPARATE_TASK, task)
