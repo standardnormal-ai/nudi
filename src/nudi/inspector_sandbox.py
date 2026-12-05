@@ -234,7 +234,10 @@ class Sandbox:
         finally:
             full = self.directory / "test-stdout.txt"
             output, error = _bounded(self.paths.test_stdout_path, full)
-            self.record.grader.update(test_stdout=output, test_stdout_error=error, **{"test_stdout_full": full.name} if full.is_file() else {})
+            self.record.grader.update(test_stdout=output, test_stdout_error=error)
+            if full.is_file():
+                # A declared artifact, so a claim can cite it.
+                self.record.artifacts["test_stdout"] = full.name
             self.save()
 
 

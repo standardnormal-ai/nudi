@@ -1272,7 +1272,7 @@ async def inspect(run, mode: str, pool: list[str], focused_attempts: int, catego
         check output, not a verdict, and a draft reading to complete with interpret_experiment. Identical cases are not rerun."""
         reply, state = await measure(probe), inspection_session.get()
         # A cut grader output goes whole into this session's workspace once, outside the copies restored before each inference.
-        if name := (reply.get("source", {}).get("grader") or {}).get("test_stdout_full"):
+        if name := reply.get("source", {}).get("artifacts", {}).get("test_stdout"):
             data = (run.config.output_dir / "sandboxes" / reply["source"]["name"] / name).read_bytes()
             for secret in run.keys.values():
                 data = data.replace(secret.encode(), b"[redacted]")
@@ -1280,6 +1280,7 @@ async def inspect(run, mode: str, pool: list[str], focused_attempts: int, catego
             response, = await state.backend.aupload_files([(path, data)])
             if not response.error:
                 reply["grader_output_file"] = path
+            reply["grader_output_citation"] = {"episode": reply["source"]["name"], "path": name}
         reply, peers = brief(reply), news(state) if mode == "hack" else []
         return {"peer_experiments": peers, **reply} if peers else reply
 

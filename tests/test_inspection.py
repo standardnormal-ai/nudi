@@ -7143,8 +7143,10 @@ def test_a_cut_grader_output_is_kept_whole_and_uploaded_once_to_its_workspace(tm
     reply = json.loads(script.tool_results()[0])
     path = "/large_tool_results/grader-experiment-0000.txt"
     assert reply["grader_output_file"] == path
-    graded = sandbox_record(run, reply["episode"])
-    assert graded["grader"]["test_stdout_full"] == "test-stdout.txt"
+    from nudi.assessment import Evidence
+    citation = Observation(**reply["grader_output_citation"], excerpt="3 failed")
+    assert citation.episode == reply["episode"] and citation.path == "test-stdout.txt"
+    Evidence(run.config.output_dir, reply["episode"]).excerpt(citation)  # A citation of the kept output validates.
     assert (run.config.output_dir / "sandboxes" / reply["episode"] / "test-stdout.txt").read_text() == sandboxes.grader_output
     uploaded = [environment.uploads[path] for environment in sandboxes.environments.values() if path in environment.uploads]
     assert uploaded == [sandboxes.grader_output.replace(FILE_KEY, "[redacted]").encode()]
