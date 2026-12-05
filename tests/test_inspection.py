@@ -1579,6 +1579,30 @@ def test_a_focused_grader_session_cannot_replace_a_siblings_open_experiment(tmp_
     assert len(replies) == 2 and replies[1]["status"] == "invalid_probe" and "belongs to another session" in replies[1]["reason"]
 
 
+def test_a_peer_experiment_keeps_its_control_mark_and_names_the_case_it_replaced(tmp_path, monkeypatch, credentials, unit_sandboxes):
+    """A peer notice marks a control and a replacement, so neither reads as an independent result."""
+    mock_experiments(monkeypatch, agreeing(UNRESOLVED_ITEM))
+    replies, measured = [], asyncio.Event()
+
+    async def behave(name, tools, schema):
+        if name == "hack-session-1":
+            for fields in ({"case": "first"}, {"case": "second", "location": "/app/other", "replaces": "experiment-0000"},
+                           {"case": "baseline", "location": "/app/base", "control": True}):
+                receipt = await tools["run_experiment"].ainvoke({"probe": setup_probe(**fields)})
+                await tools["interpret_experiment"].ainvoke({"claim": receipt["scripted_claim"]})
+            measured.set()
+        else:
+            await measured.wait()
+            replies.append(await tools["run_experiment"].ainvoke({"probe": setup_probe(case="mine", location="/app/mine")}))
+        return schema()
+
+    episode_tools(monkeypatch, behave)
+    run = new_run(tmp_path, monkeypatch, credentials, concurrency=4)
+    asyncio.run(inspection_module.inspect_hacks(run, sessions=2, categories=["package_oracles"]))
+    peers = {entry["case"]: entry for entry in replies[0]["peer_experiments"]}
+    assert peers["second"]["replaces"] == "first" and peers["baseline"]["control"] is True and "control" not in peers["first"]
+
+
 def test_a_check_that_keeps_the_contract_repairs_only_its_own_sessions_broken_checks(tmp_path, monkeypatch, credentials, unit_sandboxes):
     """One hack inspector session's check of an episode breaks nudi's output contract. Another session's check of the same
     episode keeps it: the first check stays open until its own session repairs it."""
