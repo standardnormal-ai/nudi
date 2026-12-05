@@ -1542,7 +1542,8 @@ async def inspect(run, mode: str, pool: list[str], focused_attempts: int, catego
                 # No event publishes the report so far after a reading that blocks another finding without being one.
                 save()
                 publish()
-            reply = {"investigation_result": assessment.model_dump()}
+            # The claim and check it echoes were just sent or are in the run_experiment reply; the saved assessment keeps them.
+            reply = {"investigation_result": assessment.model_dump(include={"outcome", "validity", "discrepancy", "reasons", "missing", "conclusions"})}
             # A retained receipt is named by its experiment id, also when the call named its check, which is now assessed.
             again = item.get("id", experiment)
             if assessment.outcome == "unknown":
