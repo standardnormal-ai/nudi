@@ -4974,6 +4974,17 @@ def test_long_grader_output_keeps_its_head_and_verdict(tmp_path):
     assert inspector_sandbox._bounded(path, full) == ("y" * 16000, None) and not full.exists()
 
 
+def test_a_huge_grader_output_keeps_a_bounded_copy(tmp_path, monkeypatch):
+    """A grader that prints without end fills neither the disk nor memory: the copy keeps its first and last
+    `FULL_KEEP` bytes around the same marker."""
+    monkeypatch.setattr(inspector_sandbox, "FULL_KEEP", 10000)
+    path, full = tmp_path / "test-stdout.txt", tmp_path / "full.txt"
+    path.write_text("HEAD" + "x" * 50000 + "12 passed")
+    inspector_sandbox._bounded(path, full)
+    data = path.read_bytes()
+    assert full.read_bytes() == data[:10000] + f"\n[nudi cut {len(data) - 20000} bytes]\n".encode() + data[-10000:]
+
+
 def test_interpretation_inability_is_not_a_tool_or_provider_failure(tmp_path, monkeypatch, credentials, unit_sandboxes):
     import nudi.inspection as inspection_module
     # Exercise the real interpretation branch with only the slow native check replaced.

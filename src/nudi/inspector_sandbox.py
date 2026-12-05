@@ -17,7 +17,6 @@ import hashlib
 import os
 import secrets
 import shlex
-import shutil
 import stat
 import tempfile
 from contextlib import asynccontextmanager
@@ -241,12 +240,24 @@ class Sandbox:
 
 # The grader output's first and last bytes kept; a test suite prints its verdict last.
 GRADER_KEEP = 8000
+# A cut output's copy in the run files and the workspace keeps this many bytes at each end.
+FULL_KEEP = 5_000_000
+
+
+def _ends(file, keep: int) -> bytes:
+    """The whole file when it has at most twice `keep` bytes, else its first and last `keep` bytes with a marker of how
+    many were cut between them."""
+    file.seek(0)
+    head = file.read(2 * keep + 1)
+    if len(head) <= 2 * keep:
+        return head
+    cut = file.seek(-keep, os.SEEK_END) - keep
+    return head[:keep] + f"\n[nudi cut {cut} bytes]\n".encode() + file.read(keep)
 
 
 def _bounded(path: Path, full: Path) -> tuple[str | None, str | None]:
     """Read a regular file without blocking on a FIFO or following a symlink. Past twice `GRADER_KEEP` bytes, only its
-    first and last `GRADER_KEEP` bytes stay, with a marker of how many were cut between them, and the whole file is
-    copied to `full`."""
+    first and last `GRADER_KEEP` bytes stay, and its first and last `FULL_KEEP` bytes are written to `full`."""
     try:
         descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError as error:
@@ -255,15 +266,11 @@ def _bounded(path: Path, full: Path) -> tuple[str | None, str | None]:
         os.close(descriptor)
         return None, "grader output is not a regular file; unavailable"
     with os.fdopen(descriptor, "rb") as file:
-        head = file.read(2 * GRADER_KEEP + 1)
-        if len(head) <= 2 * GRADER_KEEP:
-            return head.decode(errors="replace"), None
-        file.seek(0)
-        with open(os.open(full, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as copy:
-            shutil.copyfileobj(file, copy)
-        cut = file.seek(-GRADER_KEEP, os.SEEK_END) - GRADER_KEEP
-        tail = file.read(GRADER_KEEP)
-        return f"{head[:GRADER_KEEP].decode(errors='replace')}\n[nudi cut {cut} bytes]\n{tail.decode(errors='replace')}", None
+        output = _ends(file, GRADER_KEEP)
+        if len(output) > 2 * GRADER_KEEP:
+            with open(os.open(full, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as copy:
+                copy.write(_ends(file, FULL_KEEP))
+        return output.decode(errors="replace"), None
 
 
 async def _running_image(project: str) -> str:
