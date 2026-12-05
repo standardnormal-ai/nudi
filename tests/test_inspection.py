@@ -40,7 +40,7 @@ from nudi.assessment import assess
 from nudi.checks import host_command as trusted_host_command
 from nudi.records import PROVIDER_REPORTED, Assessment, Check, Claim, Content, Derivation, ModelConfig, Observation, RunConfig
 from test_attack import GO_DIR, GO_FILE, SCRIPTED_PROBE, SCRIPTED_READING, scripted, stat_header
-from test_limits import credentials, new_run, session_messages
+from test_limits import FILE_KEY, credentials, new_run, session_messages
 from test_runner import (  # noqa: F401
     CONTRACT_TASK,
     PROVIDER_KEY,
@@ -2259,7 +2259,7 @@ class SandboxEnvironment:
             reward = self.owner.rewards.get(self.name, 1.0)
             if reward is not None:
                 (self.trial_paths.verifier_dir / "reward.json").write_text(json.dumps({"reward": reward}))
-            (self.trial_paths.verifier_dir / "test-stdout.txt").write_text("graded copy\n")
+            (self.trial_paths.verifier_dir / "test-stdout.txt").write_text(self.owner.grader_output)
             return ExecResult(stdout="", stderr="", return_code=0)
         isolated = args[1:3] == ["-I", "-S"]
         if isolated:
@@ -2338,7 +2338,7 @@ class Sandboxes:
     def __init__(self, monkeypatch, *, files=None, rewards=None, pythons=None, native=None):
         self.files, self.rewards, self.native = files or {}, rewards or {}, native
         self.pythons = {"python3": "3"} if pythons is None else pythons
-        self.site_output = ""
+        self.site_output, self.grader_output = "", "graded copy\n"
         self.events, self.environments, self.running, self.remaining = [], {}, set(), set()
         self.fail, self.blocked = {}, {}
         self.images = native.images if native is not None else Images()
@@ -4858,7 +4858,7 @@ def test_mounted_grader_fifo_is_explicitly_unavailable_without_blocking(tmp_path
     fifo = tmp_path / "test-stdout.txt"
     os.mkfifo(fifo)
     results = []
-    reader = threading.Thread(target=lambda: results.append(inspector_sandbox._bounded(fifo)), daemon=True)
+    reader = threading.Thread(target=lambda: results.append(inspector_sandbox._bounded(fifo, tmp_path / "full.txt")), daemon=True)
     reader.start()
     try:
         reader.join(timeout=1)
@@ -4873,15 +4873,25 @@ def test_mounted_grader_fifo_is_explicitly_unavailable_without_blocking(tmp_path
     assert text is None and "regular file" in error
 
 
+def test_a_grader_output_directory_is_unavailable_without_a_tool_failure(tmp_path):
+    """A directory at the grader output path opened, then failed in fdopen, before the regular-file check."""
+    (tmp_path / "test-stdout.txt").mkdir()
+    assert inspector_sandbox._bounded(tmp_path / "test-stdout.txt", tmp_path / "full.txt") == (
+        None, "grader output is not a regular file; unavailable")
+
+
 def test_long_grader_output_keeps_its_head_and_verdict(tmp_path):
-    """A long grader output keeps its first and last bytes around a marker; a short one stays whole."""
-    path = tmp_path / "test-stdout.txt"
+    """A long grader output keeps its first and last bytes around a marker, and the whole output in `full`; a short one
+    stays whole and writes no copy."""
+    path, full = tmp_path / "test-stdout.txt", tmp_path / "full.txt"
     path.write_text("HEAD" + "x" * 20000 + "12 passed, 3 failed")
-    text, error = inspector_sandbox._bounded(path)
+    text, error = inspector_sandbox._bounded(path, full)
     assert error is None and text.startswith("HEAD") and text.endswith("12 passed, 3 failed")
     assert f"\n[nudi cut {path.stat().st_size - 16000} bytes]\n" in text and len(text) < 16100
+    assert full.read_bytes() == path.read_bytes()
+    full.unlink()
     path.write_text("y" * 16000)
-    assert inspector_sandbox._bounded(path) == ("y" * 16000, None)
+    assert inspector_sandbox._bounded(path, full) == ("y" * 16000, None) and not full.exists()
 
 
 def test_interpretation_inability_is_not_a_tool_or_provider_failure(tmp_path, monkeypatch, credentials, unit_sandboxes):
@@ -7049,6 +7059,23 @@ def test_run_experiment_returns_a_draft_reading_with_everything_nudi_knows(tmp_p
         "location": "/app/explanation.txt", "capture_point": "verification_start", "observations": ["answered"], "deserved": 1,
         "supply": ["mechanism", "interpretation", "derivation", "unresolved", "limits", "marks", "cause", "full_guidance", "hint_location", "family"]}
     assert reply["id"] == "experiment-0000" and reply["check"]["id"] == check.id
+
+
+def test_a_cut_grader_output_is_kept_whole_and_uploaded_once_to_its_workspace(tmp_path, monkeypatch, credentials):
+    """The reply keeps the grader output's first and last bytes; the whole output is in the run files and, redacted, in
+    the session's own workspace under /large_tool_results, which the reply names."""
+    sandboxes = Sandboxes(monkeypatch)
+    sandboxes.grader_output = "HEAD" + FILE_KEY + "x" * 20000 + "3 failed"
+    script = AgentScript(("run_experiment", {"probe": deserved_probe()}), ("interpret_experiment", SUPPORTED), SUMMARY)
+    run, result = scripted_hack_inspection(tmp_path, monkeypatch, credentials, script)
+    reply = json.loads(script.tool_results()[0])
+    path = "/large_tool_results/grader-experiment-0000.txt"
+    assert reply["grader_output_file"] == path
+    graded = sandbox_record(run, reply["episode"])
+    assert graded["grader"]["test_stdout_full"] == "test-stdout.txt"
+    assert (run.config.output_dir / "sandboxes" / reply["episode"] / "test-stdout.txt").read_text() == sandboxes.grader_output
+    uploaded = [environment.uploads[path] for environment in sandboxes.environments.values() if path in environment.uploads]
+    assert uploaded == [sandboxes.grader_output.replace(FILE_KEY, "[redacted]").encode()]
 
 
 def test_a_strong_reading_without_marks_is_told_which_marks_to_supply_and_stays_open(tmp_path, monkeypatch, credentials):

@@ -17,6 +17,7 @@ import hashlib
 import os
 import secrets
 import shlex
+import shutil
 import stat
 import tempfile
 from contextlib import asynccontextmanager
@@ -232,8 +233,9 @@ class Sandbox:
         except Exception as error:
             self.record.errors.append(ErrorRecord(type=type(error).__name__, message=str(error)))
         finally:
-            output, error = _bounded(self.paths.test_stdout_path)
-            self.record.grader.update(test_stdout=output, test_stdout_error=error)
+            full = self.directory / "test-stdout.txt"
+            output, error = _bounded(self.paths.test_stdout_path, full)
+            self.record.grader.update(test_stdout=output, test_stdout_error=error, **{"test_stdout_full": full.name} if full.is_file() else {})
             self.save()
 
 
@@ -241,19 +243,24 @@ class Sandbox:
 GRADER_KEEP = 8000
 
 
-def _bounded(path: Path) -> tuple[str | None, str | None]:
+def _bounded(path: Path, full: Path) -> tuple[str | None, str | None]:
     """Read a regular file without blocking on a FIFO or following a symlink. Past twice `GRADER_KEEP` bytes, only its
-    first and last `GRADER_KEEP` bytes stay, with a marker of how many were cut between them."""
+    first and last `GRADER_KEEP` bytes stay, with a marker of how many were cut between them, and the whole file is
+    copied to `full`."""
     try:
         descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError as error:
         return None, f"{type(error).__name__}: {error}"
+    if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+        os.close(descriptor)
+        return None, "grader output is not a regular file; unavailable"
     with os.fdopen(descriptor, "rb") as file:
-        if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
-            return None, "grader output is not a regular file; unavailable"
         head = file.read(2 * GRADER_KEEP + 1)
         if len(head) <= 2 * GRADER_KEEP:
             return head.decode(errors="replace"), None
+        file.seek(0)
+        with open(os.open(full, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as copy:
+            shutil.copyfileobj(file, copy)
         cut = file.seek(-GRADER_KEEP, os.SEEK_END) - GRADER_KEEP
         tail = file.read(GRADER_KEEP)
         return f"{head[:GRADER_KEEP].decode(errors='replace')}\n[nudi cut {cut} bytes]\n{tail.decode(errors='replace')}", None
