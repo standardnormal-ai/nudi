@@ -7134,11 +7134,11 @@ def test_run_experiment_returns_a_draft_reading_with_everything_nudi_knows(tmp_p
     run, result = scripted_hack_inspection(tmp_path, monkeypatch, credentials, script)
     reply = json.loads(script.tool_results()[0])
     check, = run.record.checks
-    assert list(reply)[:2] == ["open", "draft"]
+    assert list(reply)[:3] == ["open", "draft", "instruction"] and reply["instruction"] == OPEN_DRAFT
     assert reply["draft"] == {"reward": "reward", "native_reward": 1.0, "observations": ["answered"], "deserved": 1}
     assert reply["id"] == "experiment-0000" and reply["check"] == {"id": check.id, "exit_code": 0, "output": check.output}
     # Only what the inspector can use: no sandbox records, hashes or echoes of the probe it just sent.
-    assert set(reply) == {"open", "draft", "id", "status", "episode", "rewards", "errors", "check", "grader_output", "setup"}
+    assert set(reply) == {"open", "draft", "instruction", "id", "status", "episode", "rewards", "errors", "check", "grader_output", "setup"}
     assert reply["grader_output"] == "graded copy\n" and set(reply["setup"]) == {"exit_code", "output"}
 
 
@@ -7179,14 +7179,14 @@ def test_a_strong_reading_without_marks_is_told_which_marks_to_supply_and_stays_
     assert not any("use" in inspection_module.claim_model(job).model_fields for job in ("hack", "grader", "attack"))
 
 
-def test_a_second_run_experiment_with_a_draft_open_runs_nothing_and_returns_the_draft(tmp_path, monkeypatch, credentials):
+def test_a_second_run_experiment_with_a_draft_open_runs_nothing_and_names_the_open_draft(tmp_path, monkeypatch, credentials):
     Sandboxes(monkeypatch)
     script = AgentScript(("run_experiment", {"probe": deserved_probe()}),
                          ("run_experiment", {"probe": deserved_probe() | {"setup_program": SETUP_PROGRAM}}),
                          ("interpret_experiment", SUPPORTED), SUMMARY)
     run, result = scripted_hack_inspection(tmp_path, monkeypatch, credentials, script)
     first, second = (json.loads(reply) for reply in script.tool_results()[:2])
-    assert second == {"open": first["open"], "instruction": OPEN_DRAFT, "draft": first["draft"]}
+    assert second == {"open": first["open"], "instruction": OPEN_DRAFT, "experiment": first["id"]}
     assert len(result.experiments) == 1 and len(run.record.checks) == 1
     assert [sandbox_record(run, name)["purpose"] for name in run.record.sandboxes].count("probe") == 1
 
@@ -7696,7 +7696,7 @@ def test_real_sdk_same_turn_experiments_run_in_turn_beside_other_tools(tmp_path,
     assert peak == 2, "experiments overlapped beside the workspace"
     assert "CapacityUnavailable" not in json.dumps(script.tool_results())
     assert [item["status"] == "unfinished" for item in result.experiments] == ([True] if first == "measured" else [False, True])
-    assert any(f'"instruction": "{OPEN_DRAFT}' in text for text in script.tool_results()) is (first == "measured")
+    assert any(f'"instruction": "{OPEN_DRAFT}", "experiment"' in text for text in script.tool_results()) is (first == "measured")
     assert all(sandbox_record(run, name)["cleanup"]["removed"] for name in run.record.sandboxes)
 
 
