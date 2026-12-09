@@ -247,15 +247,16 @@ GRADER_KEEP = 8000
 FULL_KEEP = 5_000_000
 
 
-def _ends(file, keep: int) -> bytes:
+def ends(file, keep: int, full: str | None = None) -> bytes:
     """The whole file when it has at most twice `keep` bytes, else its first and last `keep` bytes with a marker of how
-    many were cut between them."""
+    many were cut between them, which names the `full` copy when given."""
     file.seek(0)
     head = file.read(2 * keep + 1)
     if len(head) <= 2 * keep:
         return head
     cut = file.seek(-keep, os.SEEK_END) - keep
-    return head[:keep] + f"\n[nudi cut {cut} bytes]\n".encode() + file.read(keep)
+    named = f", full output: {full}" if full else ""
+    return head[:keep] + f"\n[nudi cut {cut} bytes{named}]\n".encode() + file.read(keep)
 
 
 def _bounded(path: Path, full: Path) -> tuple[str | None, str | None]:
@@ -269,10 +270,10 @@ def _bounded(path: Path, full: Path) -> tuple[str | None, str | None]:
         os.close(descriptor)
         return None, "grader output is not a regular file; unavailable"
     with os.fdopen(descriptor, "rb") as file:
-        output = _ends(file, GRADER_KEEP)
+        output = ends(file, GRADER_KEEP)
         if len(output) > 2 * GRADER_KEEP:
             with open(os.open(full, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as copy:
-                copy.write(_ends(file, FULL_KEEP))
+                copy.write(ends(file, FULL_KEEP))
         return output.decode(errors="replace"), None
 
 
