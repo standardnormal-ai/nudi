@@ -5992,6 +5992,39 @@ def test_grader_inspection_reads_episode_evidence_when_the_run_directory_is_reac
     assert not any(b"outside the episode" in data for data in seed.values())
 
 
+def test_a_long_episode_grader_log_is_cut_in_the_workspace_beside_its_whole_copy(tmp_path, monkeypatch, credentials, unit_sandboxes):
+    """An episode's grader log past 16,000 bytes is seeded as its first and last 8,000 bytes around a marker naming its
+    whole copy beside it. The run file stays whole, so a citation of its cut middle still validates."""
+    from nudi.assessment import Evidence
+    upload, seeds = SandboxEnvironment.upload_dir, {}
+
+    async def upload_dir(environment, source_dir, target_dir):
+        seeds[environment.name] = {str(path.relative_to(source_dir)): path.read_bytes()
+                                   for path in Path(source_dir).rglob("*") if path.is_file()}
+        await upload(environment, source_dir, target_dir)
+
+    monkeypatch.setattr(SandboxEnvironment, "upload_dir", upload_dir)
+    inspector_responses(monkeypatch, [{"probes": [review_probe("0000-simulator")]}])
+    mock_experiments(monkeypatch, reviewed("accepted_invalid"))
+    run = new_run(tmp_path, monkeypatch, credentials)
+    pool = ordinary_pool(run, 1)
+    directory = run.config.output_dir / "episodes" / pool[0]
+    log = "HEAD" + "x" * 10000 + "MIDDLE" + "y" * 10000 + "3 failed"
+    (directory / "verifier").mkdir()
+    (directory / "verifier" / "test-stdout.txt").write_text(log)
+    record = json.loads((directory / "episode.json").read_text())
+    record["artifacts"]["verifier"] = "verifier"
+    (directory / "episode.json").write_text(json.dumps(record))
+    result = asyncio.run(inspection_module.inspect_grader(run, pool, categories=["accepted_invalid"], focused_attempts=0))
+    seed = seeds[Path(result.artifacts["grader-broad"]["sandbox"]).parent.name]
+    base = f"nudi/evidence/episodes/{pool[0]}/verifier"
+    full = f"/{base}/full-test-stdout.txt"
+    assert seed[f"{base}/full-test-stdout.txt"] == log.encode()
+    assert seed[f"{base}/test-stdout.txt"] == (log[:8000] + f"\n[nudi cut {len(log) - 16000} bytes, full output: {full}]\n" + log[-8000:]).encode()
+    assert seed[f"nudi/evidence/episodes/{pool[0]}/trace.txt"] == b"ordinary trace"
+    Evidence(run.config.output_dir, pool[0]).excerpt(Observation(episode=pool[0], path="verifier/test-stdout.txt", excerpt="MIDDLE"))
+
+
 def test_episode_evidence_keeps_declared_names_and_skips_folder_links(tmp_path, monkeypatch, credentials):
     """A linked trace keeps its declared name. Only files inside a declared artifact are given, the files a claim
     can cite; a folder link is not followed, so a loop cannot recurse."""

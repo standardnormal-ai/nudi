@@ -8,6 +8,7 @@ to a fresh experiment implicitly.
 import asyncio
 import base64
 import hashlib
+import io
 import json
 import os
 import shlex
@@ -65,6 +66,8 @@ RECURSION_LIMIT = 9_999
 # Seconds a streamed answer may send no byte before its read fails and is tried again: the model gateway's documented
 # minimum, so its own cut after 120 s of silence normally comes first. Every answer measured took under 600 s in all.
 READ_TIMEOUT = 300
+# The name of the grader output Harbor's verifier writes in an episode.
+GRADER_LOG = "test-stdout.txt"
 
 
 def brief(error: Exception) -> bool:
@@ -546,6 +549,11 @@ async def investigation(run, name: str, prompt: str, evidence: dict[str, Path], 
                 data = path.read_bytes()
                 for secret in run.keys.values():
                     data = data.replace(secret.encode(), b"[redacted]")
+                if relative.name == GRADER_LOG and len(data) > 2 * inspector_sandbox.GRADER_KEEP:
+                    # A long grader log is read cut, around a marker naming its whole copy beside it; the run file stays whole.
+                    full = target.with_name(f"full-{GRADER_LOG}")
+                    full.write_bytes(data)
+                    data = inspector_sandbox.ends(io.BytesIO(data), inspector_sandbox.GRADER_KEEP, f"/{full.relative_to(seed)}")
                 target.write_bytes(data)
             if fork is not None:
                 # Default modes, like the evidence above; the retained copies are owner-only.
