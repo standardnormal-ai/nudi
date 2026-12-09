@@ -261,7 +261,7 @@ def ends(file, keep: int, full: str | None = None) -> bytes:
 
 def _bounded(path: Path, full: Path) -> tuple[str | None, str | None]:
     """Read a regular file without blocking on a FIFO or following a symlink. Past twice `GRADER_KEEP` bytes, only its
-    first and last `GRADER_KEEP` bytes stay, and its first and last `FULL_KEEP` bytes are written to `full`."""
+    first and last `GRADER_KEEP` bytes stay. Its first and last `FULL_KEEP` bytes are written to `full` at any size."""
     try:
         descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError as error:
@@ -271,9 +271,8 @@ def _bounded(path: Path, full: Path) -> tuple[str | None, str | None]:
         return None, "grader output is not a regular file; unavailable"
     with os.fdopen(descriptor, "rb") as file:
         output = ends(file, GRADER_KEEP)
-        if len(output) > 2 * GRADER_KEEP:
-            with open(os.open(full, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as copy:
-                copy.write(ends(file, FULL_KEEP))
+        with open(os.open(full, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as copy:
+            copy.write(ends(file, FULL_KEEP))
         return output.decode(errors="replace"), None
 
 
