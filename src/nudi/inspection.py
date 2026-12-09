@@ -1292,7 +1292,8 @@ async def inspect(run, mode: str, pool: list[str], focused_attempts: int, catego
         reply, state, uploaded = await measure(probe), inspection_session.get(), None
         if log := grader_log(run, reply):
             name, data = log
-            reply["grader_output_citation"] = {"episode": reply["episode"], "path": name}
+            if mode == "grader":  # Only its claim schema has `citations`.
+                reply["grader_output_citation"] = {"episode": reply["episode"], "path": name}
             # A cut grader output goes whole into this session's workspace once, outside the copies restored before each inference.
             if len(data) > 2 * GRADER_KEEP:
                 shared = data
