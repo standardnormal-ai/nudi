@@ -147,7 +147,7 @@ class Evidence:
     def executed(self, check: Check) -> None:
         """The check sandbox ran exactly this program on exactly these retained inputs."""
         record = self.episode(check.sandbox) if check.sandbox in self.run.sandboxes else None
-        inputs = json.dumps({name: self.file(content.episode, content.path).read_bytes().decode("utf-8")
+        inputs = json.dumps({name: self.file(content.episode, content.path).read_bytes().decode(errors="replace")
                              for name, content in check.inputs.items()})
         if (not isinstance(record, SandboxResult) or record.purpose != "check" or check.program is None
                 or record.files.get(CHECK_PROGRAM) != hashlib.sha256(check.program.encode()).hexdigest()

@@ -1739,6 +1739,22 @@ def test_the_runtime_probe_skips_site_hooks_of_the_copy(tmp_path, monkeypatch, c
     assert check.command == ["python3", *inspector_sandbox.ISOLATED, inspector_sandbox.CHECK_PROGRAM] and check.exit_code == 0
 
 
+def test_a_scoring_reference_in_a_log_with_a_non_utf8_byte_is_a_check_input(tmp_path, monkeypatch, credentials):
+    """A reference nudi accepts, decoded with replacement, is a check input decoded the same way, also when verified."""
+    from nudi.assessment import Evidence
+    from nudi.records import Observation
+
+    sandboxes = Sandboxes(monkeypatch)
+    run = new_run(tmp_path, monkeypatch, credentials)
+    copy = retained_copy(run, sandboxes, {"/app/explanation.txt": b"42\n"})
+    (run.config.output_dir / "episodes" / copy.episode / "nudi-evidence" / "test-stdout.txt").write_bytes(b"caf\xe9\nscore: answer ok\n")
+    requirement = Observation(episode=None, path="instruction.md", excerpt="Write the number 42")
+    scoring = Observation(episode=copy.episode, path="nudi-evidence/test-stdout.txt", excerpt="score: answer ok")
+    check = asyncio.run(checks.check_submission(run, copy, requirement, scoring, CHECKER, timing="It applies at verification start."))
+    assert check.exit_code == 0
+    Evidence(run.config.output_dir, copy.episode).executed(check)
+
+
 def test_a_copied_site_hook_cannot_replace_the_check_output(tmp_path, monkeypatch, credentials):
     """A site hook that prints forged observations and exits never runs before the runner or the check."""
     from nudi.records import Observation

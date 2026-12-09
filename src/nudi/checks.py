@@ -109,7 +109,7 @@ async def check_submission(run, copy: StateCopy, requirement, scoring, program: 
             evidence.excerpt(source)
             file = evidence.file(source.episode, source.path)
             inputs[name] = Content(episode=source.episode, path=source.path, sha256=hashlib.sha256(file.read_bytes()).hexdigest())
-    text = {name: evidence.file(content.episode, content.path).read_bytes().decode("utf-8") for name, content in inputs.items()}
+    text = {name: evidence.file(content.episode, content.path).read_bytes().decode(errors="replace") for name, content in inputs.items()}
     check.inputs = inputs
     try:
         async with sandbox(run, "check", copy=copy) as box:
