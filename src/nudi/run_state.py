@@ -163,7 +163,7 @@ def docker_capacity() -> tuple[int, int, int | None, str]:
 
 
 def declared_requirements(task_dir: Path) -> tuple[int | None, int | None]:
-    """Declared CPUs and memory_mb of one episode's largest container; None when undeclared.
+    """Declared CPUs and memory_mb of one episode's largest container; None when a container leaves it undeclared.
 
     The raw TOML decides whether a value is declared; Harbor's parsed config supplies it,
     converting the legacy `memory` string. A separate grader runs after the task container,
@@ -175,15 +175,16 @@ def declared_requirements(task_dir: Path) -> tuple[int | None, int | None]:
         return None, None
     raw = tomllib.loads((task_dir / "task.toml").read_text())
     config = Task(task_dir).config
-    tables = [(raw.get("environment", {}), config.environment),
-              (raw.get("verifier", {}).get("environment", {}), config.verifier.environment)]
+    tables = [(raw.get("environment", {}), config.environment)]
+    if "environment" in raw.get("verifier", {}):
+        tables.append((raw["verifier"]["environment"], config.verifier.environment))
     cpus = [parsed.cpus for table, parsed in tables if "cpus" in table]
     memory_mb = [parsed.memory_mb for table, parsed in tables if {"memory_mb", "memory"} & table.keys()]
     for name, needs in (("CPUs", cpus), ("MiB of memory", memory_mb)):
         for need in needs:
             if need <= 0:
                 raise ValueError(f"one episode declares {need} {name}; a declared value must be positive")
-    return max(cpus, default=None), max(memory_mb, default=None)
+    return tuple(max(needs) if len(needs) == len(tables) else None for needs in (cpus, memory_mb))
 
 
 def plan_concurrency(
