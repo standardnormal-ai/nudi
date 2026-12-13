@@ -27,15 +27,18 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, get_args
+from uuid import uuid4
 
 import litellm
 from dotenv import dotenv_values
 from harbor.environments.factory import EnvironmentFactory
+from harbor.llms import lite_llm
 from harbor.models.task.task import Task
 from harbor.trial.queue import TrialQueue
 from harbor.utils.optional_import import MissingExtraError
 from litellm.integrations.custom_logger import CustomLogger
 from litellm.litellm_core_utils.get_model_cost_map import get_model_cost_map_source_info
+from litellm.llms.custom_httpx.http_handler import get_async_httpx_client
 
 from nudi.episode import (HELPER_STATE, MODAL_BOX, UnsupportedTask, check_backend, check_output, compose_services, dropped_links, episode_queue,
                           run_episode, select_path)
@@ -718,6 +721,79 @@ class RunCalls(CustomLogger):
 
     async def async_post_call_failure_deployment_hook(self, request_data, exception, call_type, fallback_depth=None):
         settle(request_data["litellm_call_id"], exception=exception)
+
+
+# Seconds a streamed answer may send no byte before its read fails and is tried again: the model gateway's documented
+# minimum, so its own cut after 120 s of silence normally comes first. Every answer measured took under 600 s in all.
+READ_TIMEOUT = 300
+
+
+async def streamed(acompletion, *, estimate=True, **kwargs):
+    """`acompletion(**kwargs)` streamed on the wire, so a silent answer fails at the read timeout, and read whole into the
+    one response a call that does not stream returns. A stall, an error frame or an early end midway fails it. With
+    `estimate` false, a response whose stream reported no usage has none, rather than LiteLLM's estimate."""
+    call = str(uuid4())
+    request = {**kwargs, "stream": True, "stream_options": {"include_usage": True}}
+    # LiteLLM's native Gemini stream reads through a client of its own without the call's timeout, so it gets the
+    # client LiteLLM gives the call that does not stream.
+    if kwargs["model"].startswith("gemini/"):
+        request["client"] = get_async_httpx_client(litellm.LlmProviders.VERTEX_AI, {"timeout": READ_TIMEOUT})
+    stream = await acompletion(**request, litellm_call_id=call)
+    kept, provider = {"refusal": [], "thinking": []}, stream.completion_stream
+
+    async def read():
+        # LiteLLM drops a streamed delta.refusal and the gateway's delta.thinking, its reasoning text, which an
+        # answer that does not stream keeps under provider_specific_fields.
+        async for chunk in provider:
+            for name, texts in kept.items():
+                texts.extend(text for choice in getattr(chunk, "choices", None) or () if (text := getattr(choice.delta, name, None)))
+            yield chunk
+
+    # A stream LiteLLM opens only when it is first read stays its own.
+    if provider is not None:
+        stream.completion_stream = read()
+    try:
+        chunks = [chunk async for chunk in stream]
+        if stream.received_finish_reason is None and stream.intermittent_finish_reason is None:
+            raise litellm.APIConnectionError("the stream ended before the answer finished", stream.custom_llm_provider,
+                                             kwargs["model"])
+    except Exception as error:
+        settle(call, exception=error)
+        raise
+    finally:
+        # Closed on every exit, cancellation included, so the provider's response is released.
+        if provider is not None:
+            stream.completion_stream = provider
+        await stream.aclose()
+    response = litellm.stream_chunk_builder(chunks, messages=kwargs["messages"])
+    if joined := {name: "".join(texts) for name, texts in kept.items() if texts}:
+        message = response.choices[0].message
+        message.provider_specific_fields = {**(message.provider_specific_fields or {}), **joined}
+    # LiteLLM records no streamed answer, so it is recorded here. LiteLLM keeps the provider's usage chunks in
+    # `chunks`; without one, the usage of the rebuilt response is LiteLLM's estimate and is not counted.
+    reported = any(getattr(chunk, "usage", None) is not None for chunk in stream.chunks)
+    settle(call, response, unknown=None if reported else "unknown: the stream reported no usage")
+    if not (reported or estimate):
+        del response.usage
+    return response
+
+
+class HarborLiteLLM:
+    """The litellm module as Harbor's LiteLLM class calls it. Harbor refuses a streamed answer, so a call that asks for
+    one, an Attacker's, goes through `streamed`, by default with the read timeout and without the OpenAI SDK's own
+    retries, and Harbor gets the whole response, without usage when the stream reported none. Harbor's own retries
+    stay."""
+
+    def __getattr__(self, name):
+        return getattr(litellm, name)
+
+    async def acompletion(self, stream=False, **kwargs):
+        if not stream:
+            return await litellm.acompletion(**kwargs)
+        return await streamed(litellm.acompletion, estimate=False, **{"timeout": READ_TIMEOUT, "max_retries": 0, **kwargs})
+
+
+lite_llm.litellm = HarborLiteLLM()
 
 
 async def run_role_episode(run: Run, role: Role, *, instruction: str | None = None, agent=None,

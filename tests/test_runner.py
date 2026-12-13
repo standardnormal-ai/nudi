@@ -133,6 +133,9 @@ class streamed:
     def __aiter__(self):
         return self.completion_stream
 
+    async def aclose(self):
+        pass
+
 
 @contextlib.asynccontextmanager
 async def serve(script: TerminusScript):
