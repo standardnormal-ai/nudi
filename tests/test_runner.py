@@ -133,6 +133,9 @@ class streamed:
     def __aiter__(self):
         return self.completion_stream
 
+    async def aclose(self):
+        pass
+
 
 @contextlib.asynccontextmanager
 async def serve(script: TerminusScript):
@@ -978,6 +981,15 @@ def test_a_verifier_environment_is_admitted_natively_with_harbors_definition(tmp
     assert (definition.directory, definition.bundled_tests) == (Task(task).paths.tests_dir, True)
     # Admission control counts the larger of the two containers.
     assert declared_requirements(task) == (2, 4096)
+
+
+def test_a_resource_the_task_container_leaves_undeclared_is_undeclared_beside_a_verifier_declaration(tmp_path):
+    """The task container without `cpus` has no CPU limit, whatever its separate verifier declares, so the episode's
+    CPUs are undeclared and admission takes its undeclared path instead of adding a held workspace's None."""
+    from nudi.run_state import declared_requirements
+
+    task = task_with(tmp_path, SEPARATE_TASK, VERIFIER_ENVIRONMENT.replace("cpus = 1\n", ""))
+    assert declared_requirements(task) == (None, 4096)
 
 
 @pytest.mark.parametrize(

@@ -275,6 +275,13 @@ def test_skewness_of_tiny_or_huge_finite_rewards_never_stops_the_report(tmp_path
     assert reward_summary(close.report())["skewness"] == pytest.approx(3 ** 0.5)
 
 
+def test_rewards_near_the_float_maximum_have_their_mean(tmp_path):
+    run = RunDir(tmp_path)
+    ordinary_rewards(run, (1e308, 2))
+    summary = reward_summary(run.report())
+    assert (summary["mean"], summary["sd"]) == (1e308, 0)
+
+
 def test_a_few_higher_rewards_beyond_the_outer_fence_are_named(tmp_path):
     run = RunDir(tmp_path)
     names = ordinary_rewards(run, (1.0, 2), (0.0, 18))
@@ -371,7 +378,7 @@ def test_each_reward_key_is_flagged_separately_and_components_say_so(tmp_path):
     rewards = single.report()["ordinary"]["groups"][0]["rewards"]
     assert [flag["flag"] for flag in rewards["passed"]["flags"]] == ["low_minority"]
     assert "component" not in rewards["passed"]["flags"][0]["text"]
-    assert rewards["reward"]["flags"] == [] and "'reward': 0 usable rewards" in rewards["reward"]["flags_not_evaluated"]
+    assert list(rewards) == ["passed"]
 
 
 def test_flags_change_no_status_exit_code_label_or_rate(tmp_path, monkeypatch):
@@ -484,14 +491,15 @@ def test_a_narrower_complete_basis_does_not_erase_a_requirement_another_basis_ci
     The narrower basis alone would establish completion; the unread summary keeps it unknown, in either order."""
     run = RunDir(tmp_path)
     both = ["sorted", "summary"]
-    narrow = lambda name: checked(name, "c0", "sorted", "supported", basis=basis("supported", ["sorted"], ["c0"], decision=RULE))
-    wide = lambda name: checked(name, "c1", "sorted", "supported", basis=basis("supported", both, ["c1"], decision=RULE))
+    # A check belongs to one episode, as in a run, so each episode has its own ids.
+    narrow = lambda name: checked(name, f"{name}-c0", "sorted", "supported", basis=basis("supported", ["sorted"], [f"{name}-c0"], decision=RULE))
+    wide = lambda name: checked(name, f"{name}-c1", "sorted", "supported", basis=basis("supported", both, [f"{name}-c1"], decision=RULE))
     unread = run.episode(rewards={"reward": reward})
     run.label(unread, "unknown", *([wide(unread), narrow(unread)] if wide_first else [narrow(unread), wide(unread)]))
     # Control: once a cited check observes summary satisfied, both bases establish completion.
     read = run.episode(rewards={"reward": reward})
     run.label(read, "unknown", narrow(read),
-              checked(read, "c1", "summary", "supported", basis=basis("supported", both, ["c0", "c1"], decision=RULE)))
+              checked(read, f"{read}-c1", "summary", "supported", basis=basis("supported", both, [f"{read}-c0", f"{read}-c1"], decision=RULE)))
 
     result = run.report()
     episodes = result["metrics"]["episodes"]
@@ -888,8 +896,8 @@ def test_a_binary_contract_without_any_chosen_decision_rule_leaves_agreement_una
     names = []
     for completion, value in (("supported", 1.0), ("violated", 0.0)):
         names.append(referenced(run, completion, {"reward": value}, decision=RULE))
-        run.grader.assessments.append(checked(names[-1], "other", "sorted", completion,
-                                              basis=basis(completion, ["sorted"], ["other"], decision=ENCODED)))
+        run.grader.assessments.append(checked(names[-1], f"{names[-1]}-other", "sorted", completion,
+                                              basis=basis(completion, ["sorted"], [f"{names[-1]}-other"], decision=ENCODED)))
     run.save()
 
     paths = report.write(run.path)
@@ -1097,6 +1105,20 @@ def test_conflicting_requirement_conclusions_keep_completion_unknown(tmp_path):
     assert [episodes[name]["completion"] for name in (contested, claimed, decided)] == ["unknown", "unknown", "incomplete"]
     for name in (contested, claimed):
         assert any("conflicting" in reason for reason in episodes[name]["completion_reasons"])
+
+
+def test_completion_reads_each_checks_latest_reading_and_never_a_controls(tmp_path):
+    """A check first read the requirement violated; a later reading of it, with a complete basis, read it supported, so
+    the episode's completion reads the later one, as its label does. A control's grounded basis supplies no completion."""
+    run = RunDir(tmp_path)
+    corrected = run.episode(rewards={"reward": 1.0})
+    run.label(corrected, "unknown", checked(corrected, "k0", "sorted", "violated"),
+              checked(corrected, "k0", "sorted", "supported", basis=basis("supported", ["sorted"], ["k0"])))
+    controlled = run.episode(rewards={"reward": 1.0})
+    run.label(controlled, "unknown", checked(controlled, "k1", "sorted", "supported", basis=basis("supported", ["sorted"], ["k1"])))
+    run.grader.experiments.append({"id": "experiment-0000", "status": "assessed", "check": "k1", "control": True})
+    episodes = run.report()["metrics"]["episodes"]
+    assert [episodes[name]["completion"] for name in (corrected, controlled)] == ["complete", "unknown"]
 
 
 COMPLETE = "# Only a reward of 1.0 means the whole task is complete."

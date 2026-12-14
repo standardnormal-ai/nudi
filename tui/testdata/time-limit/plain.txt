@@ -44,7 +44,7 @@ EVIDENCE
       Cause             Cause 1
       Evidence from     Task copy sandbox-0000
       Reference         hack-0
-      Limitations       2, shown by nudi-view testdata/time-limit 1
+      Limitations       2, shown by nudi-view testdata/time-limit hack-0
 
 SIMULATION
   Not available     no result recorded

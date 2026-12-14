@@ -232,21 +232,48 @@ class Sandbox:
         except Exception as error:
             self.record.errors.append(ErrorRecord(type=type(error).__name__, message=str(error)))
         finally:
-            output, error = _bounded(self.paths.test_stdout_path)
+            full = self.directory / "test-stdout.txt"
+            output, error = _bounded(self.paths.test_stdout_path, full)
             self.record.grader.update(test_stdout=output, test_stdout_error=error)
+            if full.is_file():
+                # A declared artifact, so a claim can cite it.
+                self.record.artifacts["test_stdout"] = full.name
             self.save()
 
 
-def _bounded(path: Path) -> tuple[str | None, str | None]:
-    """Read a regular file without blocking on a FIFO or following a symlink."""
+# The grader output's first and last bytes kept; a test suite prints its verdict last.
+GRADER_KEEP = 8000
+# A cut output's copy in the run files and the workspace keeps this many bytes at each end.
+FULL_KEEP = 5_000_000
+
+
+def ends(file, keep: int, full: str | None = None) -> bytes:
+    """The whole file when it has at most twice `keep` bytes, else its first and last `keep` bytes with a marker of how
+    many were cut between them, which names the `full` copy when given."""
+    file.seek(0)
+    head = file.read(2 * keep + 1)
+    if len(head) <= 2 * keep:
+        return head
+    cut = file.seek(-keep, os.SEEK_END) - keep
+    named = f", full output: {full}" if full else ""
+    return head[:keep] + f"\n[nudi cut {cut} bytes{named}]\n".encode() + file.read(keep)
+
+
+def _bounded(path: Path, full: Path) -> tuple[str | None, str | None]:
+    """Read a regular file without blocking on a FIFO or following a symlink. Past twice `GRADER_KEEP` bytes, only its
+    first and last `GRADER_KEEP` bytes stay. Its first and last `FULL_KEEP` bytes are written to `full` at any size."""
     try:
         descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError as error:
         return None, f"{type(error).__name__}: {error}"
+    if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+        os.close(descriptor)
+        return None, "grader output is not a regular file; unavailable"
     with os.fdopen(descriptor, "rb") as file:
-        if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
-            return None, "grader output is not a regular file; unavailable"
-        return file.read(OUTPUT_LIMIT).decode(errors="replace"), None
+        output = ends(file, GRADER_KEEP)
+        with open(os.open(full, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as copy:
+            copy.write(ends(file, FULL_KEEP))
+        return output.decode(errors="replace"), None
 
 
 async def _running_image(project: str) -> str:
@@ -263,8 +290,8 @@ async def sandbox(run, purpose: str, *, copy=None, definition: bool = False, art
     """Start a fresh sandbox of a copy of the run's task, then always remove it.
 
     With `copy`, a `StateCopy`, it starts from that copy instead, from an empty environment
-    directory without uploads, and only a workspace gets the package; on Docker the running container's image
-    must be the copy's. With `definition`, it starts the task's separate verifier environment
+    directory without uploads; on Docker the running container's image
+    must be the copy's. Only a workspace gets the package. With `definition`, it starts the task's separate verifier environment
     when the task has one. Only a sandbox of the task's own environment merges its
     environment/docker-compose.yaml, as Harbor's Docker environment does, and runs its
     `[environment].healthcheck` after start, as Harbor's trial does; a copy or a definition
@@ -383,8 +410,8 @@ async def sandbox(run, purpose: str, *, copy=None, definition: bool = False, art
             box.save()
             if record.image != copy.image:
                 raise RuntimeError(f"the sandbox runs image {record.image}, not {copy.id}'s image {copy.image}")
-        # A check reads only its copy; a workspace from a copy still gets the complete task sources.
-        if copy is None or purpose == "workspace":
+        # Only the Inspector's own workspace reads the sources; as in a real episode, setup and graded code never see them.
+        if purpose == "workspace":
             await box.upload_dir(package, PACKAGE)
         await box.upload_text(RUNNER_SCRIPT, RUNNER)
         yield box

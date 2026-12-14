@@ -7,10 +7,11 @@ the credentials file or the host environment only when a call is sent. Paths in
 
 import errno
 import os
+import re
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import AliasChoices, BaseModel, BeforeValidator, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
 NativeBehavior = Literal["shared_grading", "host_harness", "atif"]
 ExecutionPath = Literal["verifiers", "harbor"]
@@ -486,6 +487,55 @@ class ModalSandbox(BaseModel):
     """Modal reported the sandbox ended after stop, or after one more terminate."""
 
 
+class Stop(BaseModel):
+    """Why the run stopped all its work before its end."""
+
+    kind: Literal["signal", "cancelled", "time_limit", "provider_refused"]
+    """SIGTERM, Ctrl-C, the time limit, or the model provider's refusal of a call for the account."""
+    phase: str | None = None
+    """The analyses that were running, joined by "and", or "the start"; None when the run did not say."""
+    minutes: float | None = None
+    """The time limit, when the run said it."""
+    reason: str | None = None
+    """For a provider refusal: which agent's call it refused, and why."""
+
+
+class PhaseError(BaseModel):
+    """An analysis that did not run to its end."""
+
+    ended: Literal["failed", "stopped"]
+    """`failed`: it raised an error. `stopped`: a task environment that could not start or a full disk stopped it, or it
+    returned before its end, as at the spending cap."""
+    error: str | None = None
+    """The error it raised; None for one that returned."""
+
+
+ANALYSES = ("simulation", "grader", "hack", "attack")
+
+
+def older_stop(data: dict) -> dict:
+    """An older run record's `stop` and `phase_errors`, from its `stop_reason`, `time_limit_reached`, `failed_phases` and
+    the warnings it recorded."""
+    warnings, stop = data.get("warnings", []), None
+    if data.get("stop_reason"):
+        stop = {"kind": "provider_refused", "reason": data["stop_reason"]}
+    for warning in [] if stop else warnings:
+        if match := re.fullmatch(r"(cancelled|stopped by a termination signal) during (.+)", warning):
+            stop = {"kind": "cancelled" if match[1] == "cancelled" else "signal", "phase": match[2]}
+            break
+    if not stop and data.get("time_limit_reached"):
+        stop = {"kind": "time_limit"}
+        for warning in warnings:
+            if match := re.fullmatch(r"the run stopped at its time limit of (\S+) minutes during (.+)", warning):
+                stop |= {"minutes": float(match[1]), "phase": match[2]}
+                break
+    errors = {name: {"ended": "stopped"} for name in data.get("failed_phases", [])}
+    for warning in warnings:
+        if match := re.fullmatch(rf"({'|'.join(ANALYSES)}) (failed|stopped): (.*)", warning, re.DOTALL):
+            errors[match[1]] = {"ended": match[2], "error": match[3]}
+    return {**data, "stop": stop, "phase_errors": errors}
+
+
 class RunRecord(BaseModel):
     task_dir: str
     path: ExecutionPath
@@ -509,13 +559,12 @@ class RunRecord(BaseModel):
     Harbor retries a refused call, up to 9 attempts for one Terminus 2 turn."""
     warnings: list[str] = []
     limitations: list[str] = []
-    time_limit_reached: bool = False
-    stop_reason: str | None = None
-    """Why the run stopped all its work, as at an account refusal by the model provider, naming the agent whose call it was."""
-    failed_phases: list[str] = []
-    """Phases that raised an error or did not run to their end, as at the spending cap; Ctrl-C and the time limit are no
-    failure. An inspection or attack that returned with evidence unresolved ran to its end; the report also counts one that
-    returned `unresolved` with an attempt that failed to execute as failed."""
+    stop: Stop | None = None
+    """Why the run stopped all its work before its end; None for a run that was not stopped. The first stop stays."""
+    phase_errors: dict[str, PhaseError] = {}
+    """Each analysis that raised an error or did not run to its end, as at the spending cap, in the order they ended;
+    Ctrl-C and the time limit are no failure. An inspection or attack that returned with evidence unresolved ran to its
+    end; the report also counts one that returned `unresolved` with an attempt that failed to execute as failed."""
     events: list[EpisodeEvent] = []
     """Episode lifecycle in the order nudi observed it."""
     checks: list[Check] = []
@@ -536,6 +585,14 @@ class RunRecord(BaseModel):
     """When the run started, in UTC ISO 8601; None in older records."""
     ended_at: str | None = None
     """When its analyses ended or stopped, set before the last save; None in older records."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _older(cls, data):
+        """An older record has neither `stop` nor `phase_errors`: they are read once from its own fields and warnings."""
+        if isinstance(data, dict) and "stop" not in data and "phase_errors" not in data:
+            data = older_stop(data)
+        return data
 
 
 class Coverage(BaseModel):

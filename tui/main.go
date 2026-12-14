@@ -190,8 +190,9 @@ func causeNumber(r Report, words []string) (string, error) {
 
 var causeWords = regexp.MustCompile(`^(?i)(cause ?)?(\d+)$`)
 
-// findingNumber parses a reference, or the finding N of an older report without causes: a finding id such as P2 opens the finding that
-// shows it, as does a cause of one finding; a cause of several, such as C1, is named back to be opened as a cause.
+// findingNumber parses a reference, or the finding N of an older report without causes: a finding's name, as findingName
+// gives it, opens that finding, a finding id such as P2 the finding that shows it, as does a cause of one finding; a cause
+// of several, such as C1, is named back to be opened as a cause.
 func findingNumber(r Report, found []Finding, arg string) (int, string, error) {
 	if c := slices.IndexFunc(r.Causes, func(c Cause) bool { return c.ID == arg }); c >= 0 && len(r.Causes[c].Findings) > 1 {
 		return 0, arg, nil
@@ -200,6 +201,9 @@ func findingNumber(r Report, found []Finding, arg string) (int, string, error) {
 		return 0, "", errors.New("run has no evidenced findings")
 	}
 	if _, err := strconv.Atoi(arg); err != nil {
+		if i := slices.IndexFunc(found, func(f Finding) bool { return f.ID == arg }); i >= 0 {
+			return i + 1, "", nil
+		}
 		fs := r.allFindings()
 		i := slices.IndexFunc(fs, func(p Problem) bool { return p.ID == arg })
 		if c := slices.IndexFunc(r.Causes, func(c Cause) bool { return c.ID == arg }); i < 0 && c >= 0 {
@@ -218,6 +222,17 @@ func findingNumber(r Report, found []Finding, arg string) (int, string, error) {
 		return 0, "", fmt.Errorf("run has %d finding%s; N must be 1 to %d", len(found), plural(len(found)), len(found))
 	}
 	return n, "", nil
+}
+
+// findingName is the name that opens finding n: its id, hack-6 or an Attacker finding's check, when no other finding
+// has it; else n, as an older report without causes numbers its findings. An id with a space, such as "no check", says
+// that the record lacks it.
+func findingName(found []Finding, n int) string {
+	id := found[n-1].ID
+	if strings.Contains(id, " ") || slices.ContainsFunc(slices.Delete(slices.Clone(found), n-1, n), func(f Finding) bool { return f.ID == id }) {
+		return strconv.Itoa(n)
+	}
+	return id
 }
 
 func isTerminal(w io.Writer) bool {

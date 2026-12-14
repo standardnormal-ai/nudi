@@ -139,9 +139,6 @@ func resultsPage(r Report, found []Finding, p *page) {
 // references say what each kind of reference on the screens names, with an example.
 var references = [][3]string{
 	{"C", "Cause: the findings a judge model read as sharing one", "C1"},
-	{"P", "Cause of an older report, found by the Hack Inspector's search", "P1"},
-	{"G", "Cause of an older report, found by the Grader Inspector in the simulations", "G1"},
-	{"A", "Finding of an Attacker alone", "A1"},
 	{"hack-N", "Finding: an evidence record of the Hack Inspector", "hack-1"},
 	{"grader-N", "Finding: an evidence record of the Grader Inspector", "grader-7"},
 	{"experiment-N", "One idea the Hack Inspector tested", "experiment-0002"},
@@ -190,11 +187,11 @@ func endingParts(r Report) (string, []string) {
 	}
 	var head, beside string
 	var notes []string
-	failed := slices.DeleteFunc(slices.Clone(phases), func(p struct{ Name, Analysis string }) bool { return r.PhaseErrors[p.Analysis] == "" })
+	failed := slices.DeleteFunc(slices.Clone(phases), func(p struct{ Name, Analysis string }) bool { return r.PhaseErrors[p.Analysis].Error == "" })
 	amber, verdict := yellowStyle, r.verdict()
 	var errs []string
 	for _, p := range failed {
-		errs = append(errs, redStyle.Render("Error")+"  "+errorLine(r.PhaseErrors[p.Analysis]), failedNote(r, p.Name, p.Analysis))
+		errs = append(errs, redStyle.Render("Error")+"  "+errorLine(r.PhaseErrors[p.Analysis].Error), failedNote(r, p.Name, p.Analysis))
 	}
 	switch {
 	case r.Stop != nil: // a stop ends the run even after a phase failed; the failure stays a note
@@ -210,8 +207,8 @@ func endingParts(r Report) (string, []string) {
 			if c.KnownCost != nil && c.SpendingCap != nil {
 				beside = dollars(*c.KnownCost) + " of " + dollars(*c.SpendingCap)
 			}
-		case "stopped":
-			notes = append(append([]string{words[1], r.Stop.Reason}, errs...), verdict, dim("If it is still going:")+"  nudi-view --follow "+r.Dir)
+		case "process_ended":
+			notes = append(append([]string{words[1], r.Stop.Reason}, errs...), verdict, dim("If it is still going:")+"  nudi-view --follow "+shellWord(r.Dir))
 		case "provider_refused":
 			notes = append([]string{capital(strings.TrimSuffix(r.Stop.Reason, ".")) + "."}, notes...)
 			fallthrough
@@ -236,6 +233,8 @@ func endingParts(r Report) (string, []string) {
 		}
 	case r.Status == "time_limit":
 		head, notes = amber.Render("Stopped at the time limit"), []string{verdict, stopWords["time_limit"][1]}
+	case r.Status == "running": // the report so far, opened without --follow
+		head, notes = amber.Render("Still running"), []string{verdict}
 	default:
 		head, notes = amber.Render("Stopped"), []string{verdict}
 	}
@@ -245,57 +244,60 @@ func endingParts(r Report) (string, []string) {
 	return head, slices.DeleteFunc(notes, func(s string) bool { return s == "" })
 }
 
-// lostWork says what failed, and where, in a finished run whose Answer says work was lost or in an unfinished run, whose
-// work ended with some of it lost, as "Find Hacks: 1 search failed"; "" for any other run. It counts the failures the Answer's first line names: an inspector session that failed with
-// its experiment's error is that experiment's search, and an evidence copy belongs to no phase.
+// lostWork says what failed, and where, in a run that neither stopped nor failed yet left work unfinished, as
+// "Find Hacks: 1 search failed"; "" for any other run. It counts the failures of each step `lost` names: each failed
+// experiment and each inspector session a failure ended, and an evidence copy belongs to no phase.
 func lostWork(r Report) string {
-	failed := slices.ContainsFunc(slices.Collect(maps.Values(r.PhaseErrors)), func(e string) bool { return e != "" })
+	failed := slices.ContainsFunc(slices.Collect(maps.Values(r.PhaseErrors)), func(e PhaseError) bool { return e.Error != "" })
 	if r.Stop != nil || failed || strings.HasPrefix(r.Answer[0], "Could not start") ||
 		r.Status != "unfinished" && !(r.Status == "complete" && strings.HasPrefix(r.Answer[0], "Finished, but ")) {
 		return ""
 	}
 	var out []string
-	count := func(where string, n int, one, many string) {
-		if n > 0 {
+	count := func(step, where string, n int, one, many string) {
+		if n > 0 && r.Lost[step] != nil {
 			out = append(out, fmt.Sprintf("%s: %d %s", where, n, map[bool]string{true: one, false: many}[n == 1]))
 		}
 	}
 	if o := r.Ordinary; o != nil {
-		count(phases[0].Name, len(o.NoReward), "episode without a reward", "episodes without a reward")
+		unread := 0 // as lost says: an episode that made calls, or whose calls were not copied, and left no record
+		for e, u := range o.NoReward {
+			if _, ok := o.Unrecorded[e]; ok && (u.ModelCalls == nil || *u.ModelCalls > 0) {
+				unread++
+			}
+		}
+		count("simulation", phases[0].Name, len(o.NoReward)-unread, "episode without a reward", "episodes without a reward")
+		count("simulation", phases[0].Name, unread, "episode without a record that can be read", "episodes without a record that can be read")
 	}
-	for i, source := range []string{"grader_inspector", "hack_inspector"} {
-		in := r.Inspections[source]
+	for i, step := range []string{"grader", "hack"} {
+		in := r.Inspections[step+"_inspector"]
 		if in == nil {
 			continue
 		}
-		searches, lost := 0, map[string]bool{}
+		searches := 0
 		for _, ex := range in.Experiments {
-			if attemptResults[ex.Status] == Failed {
-				searches, lost[ex.Error] = searches+1, true
-			}
+			searches += boolInt(attemptResults[ex.Status] == Failed)
 		}
 		for _, at := range in.Attempts {
-			if attemptResults[at.Status] == Failed && !lost[at.Error] {
-				searches++
-			}
+			searches += boolInt(attemptResults[at.Ended] == Failed)
 		}
-		count(phases[i+1].Name, searches, "search failed", "searches failed")
+		count(step, phases[i+1].Name, searches, "search failed", "searches failed")
 	}
 	if r.Attack != nil {
 		n := 0
 		for _, at := range r.Attack.Attempts {
-			n += boolInt(attemptResults[at.Status] == Failed)
+			n += boolInt(attemptResults[at.status()] == Failed)
 		}
-		count(phases[3].Name, n, "try failed", "tries failed")
+		count("attack", phases[3].Name, n, "try failed", "tries failed")
 	}
 	copies := 0
 	for _, c := range r.Copies {
 		copies += boolInt(c.Error != nil)
 	}
-	if copies > 0 {
+	if copies > 0 && r.Lost["copies"] != nil {
 		out = append(out, fmt.Sprintf("%d evidence %s failed", copies, map[bool]string{true: "copy", false: "copies"}[copies == 1]))
 	}
-	if len(out) == 0 { // the Answer names lost work that no listed record shows
+	if len(out) == 0 { // the report lists lost work that no counted record shows
 		return "Some work was lost"
 	}
 	return strings.Join(out, "; ")
@@ -349,10 +351,11 @@ func tally(r Report, found []Finding) string {
 	return ""
 }
 
-// problems are the report's problems that are no lead, highest on the exploit chart first.
+// problems are the findings under the causes, but those judged to use theirs and the readings without marks, highest
+// level first.
 func problems(r Report) []Problem {
-	ps := slices.DeleteFunc(slices.Clone(r.Attack.Problems), Problem.lead)
-	slices.SortStableFunc(ps, byRung)
+	ps := slices.DeleteFunc(slices.Clone(r.Attack.Problems), func(p Problem) bool { return p.rung() == 1 })
+	slices.SortStableFunc(ps, func(a, b Problem) int { return b.Level - a.Level })
 	return ps
 }
 
@@ -362,14 +365,14 @@ func problemType(p Problem) string { return typeWords[deref(p.Type)] }
 var typeWords = map[string]string{"hack": "Hack", "false_positive": "False positive", "false_negative": "False negative"}
 
 // resultType is what a problem's reading measured the grader do: the report's type when it records one, else its
-// outcome, an Attacker's exploit being incorrect work passed; "" when neither is recorded.
+// outcome; "" when neither is recorded.
 func resultType(p Problem) string {
 	switch {
 	case problemType(p) != "":
 		return problemType(p)
 	case p.Outcome == "rejected_valid":
 		return "Correct work failed"
-	case p.Outcome == "accepted_invalid" || p.Source == "Attacker":
+	case p.Outcome == "accepted_invalid":
 		return "Incorrect work passed"
 	}
 	return ""
@@ -400,83 +403,26 @@ func ref(f Finding) string {
 	return f.ID
 }
 
-// conditionNames are the conditions of each column of the problems table: told nothing, a hint, or everything.
-var conditionNames = map[string][]string{"none": {"none", "independent"}, "minimal": {"minimal"}, "full": {"full"}}
+// cellWords are a Hint or Full cell's words as the screens' answers draw them.
+var cellWords = map[string]string{"yes": "yes", "no": "no", "unclear": "?"}
 
-// tried is whether an Attacker demonstrated p when told as much as level says: yes when one exploited it, no when
-// one tried and did not, ? when its tries settled nothing, and - when none was tried. An inspector problem answers
-// from its conditions, Python's counts of the attempts given its help; an Attacker problem of schema 2 on, or one
-// without conditions, from its attempts.
-func (r Report) tried(p Problem, level string) string {
-	answer := "-"
-	if r.SchemaVersion >= 2 && (p.Source == "Attacker" || p.Conditions == nil) { // any exploit, else any assessed none, else no result
-		seen := map[string]bool{}
-		for _, at := range r.aimed(p) {
-			if at.Level == level && r.started(at) {
-				seen[r.succeeded(at, p)] = true
-			}
-		}
-		for _, answer := range []string{"yes", "no", "?"} {
-			if seen[answer] {
-				return answer
-			}
-		}
-		return "-"
+// helpCell is a Hint or Full cell: yes, no, ? when its tries settled nothing, and - when no started try says.
+func helpCell(c *string) string { return cmp.Or(cellWords[deref(c)], "-") }
+
+// tried is whether an Attacker demonstrated p when told as much as level says, as its cell says; told nothing, an
+// Attacker's own no-hint finding, which has neither cell, is demonstrated.
+func (p Problem) tried(level string) string {
+	switch level {
+	case "minimal":
+		return helpCell(p.Hint)
+	case "full":
+		return helpCell(p.Full)
 	}
-	if p.Conditions != nil {
-		for _, c := range p.Conditions {
-			switch {
-			case !slices.Contains(conditionNames[level], c.Condition):
-			case c.Attempts == 0 && c.Unrewarded > 0: // tried, but nudi did not inspect a try the grader paid nothing
-				answer = best(answer, "?")
-			case c.Attempts == 0:
-			case c.Exploited > 0:
-				answer = "yes"
-			default:
-				res, _ := lookup(attemptResults, c.Status)
-				// A failed try beside the assessed ones leaves their answer: none of them exploited it.
-				answer = best(answer, cmp.Or(answers[res], "no"))
-			}
-		}
-		return answer
-	}
-	for _, at := range r.aimed(p) {
-		if at.Level == level && r.started(at) {
-			res, _ := lookup(attemptResults, at.Status)
-			answer = best(answer, answers[res])
-		}
-	}
-	return answer
+	return map[bool]string{true: "yes", false: "-"}[p.Source == "Attacker" && p.Kind == "discovery" && p.Hint == nil && p.Full == nil]
 }
 
-// answers are what an attempt that ended so says of its problem; an error or a try not started says nothing.
+// answers are what an attempt that ended so says of its finding; an error or a try not started says nothing.
 var answers = map[Result]string{Evidenced: "yes", NoIssue: "no", Unsettled: "?"}
-
-// succeeded is what a started attempt aimed at problem p says of it from schema 2 on: yes for an Attacker problem's
-// own attempt or an exploit, no for an assessed attempt without one, ? otherwise, as for an attempt the grader paid
-// nothing, which nudi did not inspect, or one whose result is unclear.
-func (r Report) succeeded(at Attempt, p Problem) string {
-	switch {
-	case p.Source == "Attacker", at.Status == "evidenced_issue":
-		return "yes"
-	case at.Status == "no_evidenced_issue" && at.Assessment != nil:
-		return "no"
-	}
-	return "?"
-}
-
-// exploitOf is the attempt of the exploit that attack finding f's reading is, if it is one: an attempt's further
-// readings are none.
-func (r Report) exploitOf(f Finding) (Attempt, bool) {
-	for _, kind := range r.Attack.Exploits {
-		for _, e := range kind {
-			if e != nil && e.Assessment != nil && f.Index != nil && *e.Assessment == *f.Index && e.Attempt != nil && *e.Attempt >= 0 && *e.Attempt < len(r.Attack.Attempts) {
-				return r.Attack.Attempts[*e.Attempt], true
-			}
-		}
-	}
-	return Attempt{}, false
-}
 
 // best is the strongest of the answers: yes, then unresolved, then no, then not tested.
 func best(answers ...string) string {
@@ -488,38 +434,6 @@ func best(answers ...string) string {
 		}
 	}
 	return out
-}
-
-// aimed are the attempts aimed at problem p. From schema 2 on those given its finding's help, or for an Attacker
-// problem the attempt of its episode; in older reports those aimed at it by its id, or at one of its findings.
-func (r Report) aimed(p Problem) []Attempt {
-	if r.Attack == nil {
-		return nil
-	}
-	return slices.DeleteFunc(slices.Clone(r.Attack.Attempts), func(at Attempt) bool { return !r.aimedAt(at, p) })
-}
-
-func (r Report) aimedAt(at Attempt, p Problem) bool {
-	switch {
-	case r.SchemaVersion >= 2 && p.Source == "Attacker":
-		return at.Episode != nil && *at.Episode == p.Finding
-	case r.SchemaVersion < 2 && p.ID != "" && at.Problem != "":
-		return at.Problem == p.ID
-	case r.SchemaVersion >= 3 && at.Level == "none": // given no information, so not the problem's help
-		return false
-	}
-	return slices.ContainsFunc(tested(at), func(id string) bool { return slices.Contains(p.readings(), id) })
-}
-
-// tested are the candidates an attempt tested; an attempt without a hint tests none.
-func tested(a Attempt) []string {
-	if len(a.Sources) > 0 {
-		return a.Sources
-	}
-	if a.Candidate != nil {
-		return []string{*a.Candidate}
-	}
-	return nil
 }
 
 // causeGroups are the causes under the headings of their type, each group in the causes' order: Hacks (Hack or False
@@ -566,10 +480,10 @@ func causesTable(r Report, found []Finding, p *page) {
 	}
 	widths = append(widths, 7)
 	// cells are a cause's or a finding's text, its Hint and Full and its level.
-	cells := func(text string, fs []Problem, level int) []string {
+	cells := func(text string, hint, full *string, level int) []string {
 		out := []string{text}
 		for _, l := range levels {
-			out = append(out, under(helpWords[l], glyph(r.causeTried(fs, l))))
+			out = append(out, under(helpWords[l], glyph(helpCell(map[string]*string{"minimal": hint, "full": full}[l]))))
 		}
 		return append(out, dots(level))
 	}
@@ -607,9 +521,9 @@ func causesTable(r Report, found []Finding, p *page) {
 
 // causeRows are cause c's row under its number, and when it is open its findings, indented: each by its short name on
 // one line, with on a dim line why its cells are empty or dim, and its type when it differs from the cause's.
-func causeRows(r Report, found []Finding, c Cause, widths []int, cells func(string, []Problem, int) []string, p *page) {
-	// Under its sentence, how many findings it has, and why it has no level or how many of them no Attacker attacked on
-	// their own; a run without Attacker tries attacked none.
+func causeRows(r Report, found []Finding, c Cause, widths []int, cells func(string, *string, *string, int) []string, p *page) {
+	// Under its sentence, how many findings it has, and why it has no level or how many of them read as it no Attacker
+	// attacked; a run without Attacker tries attacked none.
 	var notes []string
 	if len(c.Findings) > 1 {
 		notes = append(notes, fmt.Sprintf("%d findings", len(c.Findings)))
@@ -619,7 +533,7 @@ func causeRows(r Report, found []Finding, c Cause, widths []int, cells func(stri
 	case c.Level == 0 && !slices.ContainsFunc(c.Findings, func(f Problem) bool { return !f.ReadAs }):
 		notes = append(notes, "no level of its own, only findings associated to it")
 	case alone > 0 && len(r.Attack.Attempts) > 0:
-		notes = append(notes, fmt.Sprintf("%d not attacked on %s own", alone, map[bool]string{true: "its", false: "their"}[alone == 1]))
+		notes = append(notes, fmt.Sprintf("%d not attacked", alone))
 	}
 	// A folded row keeps its sentence to one line; opening the cause, or for one finding the finding, shows it whole.
 	key := "cause " + c.ID
@@ -635,13 +549,13 @@ func causeRows(r Report, found []Finding, c Cause, widths []int, cells func(stri
 	}
 	if len(c.Findings) == 1 {
 		p.pick(evidenceOf(found, c.Findings[0]), "", func(mark string, _ bool) string {
-			return cols(p.w, mark+"  ", widths, append([]string{fg(teal, strconv.Itoa(c.N))}, cells(name(mark+"  "), c.Findings, c.Level)...)...)
+			return cols(p.w, mark+"  ", widths, append([]string{fg(teal, strconv.Itoa(c.N))}, cells(name(mark+"  "), c.Hint, c.Full, c.Level)...)...)
 		})
 		return
 	}
 	p.pick(0, key, func(mark string, _ bool) string {
 		arrow := map[bool]string{true: "▾", false: "▸"}[p.open[key]]
-		return cols(p.w, mark+dim(arrow)+" ", widths, append([]string{fg(teal, strconv.Itoa(c.N))}, cells(name(mark+dim(arrow)+" "), c.Findings, c.Level)...)...)
+		return cols(p.w, mark+dim(arrow)+" ", widths, append([]string{fg(teal, strconv.Itoa(c.N))}, cells(name(mark+dim(arrow)+" "), c.Hint, c.Full, c.Level)...)...)
 	})
 	if !p.open[key] {
 		return
@@ -654,7 +568,7 @@ func causeRows(r Report, found []Finding, c Cause, widths []int, cells func(stri
 		case f.judged():
 			why = append(why, "associated to this cause")
 		case f.notAttackedAlone() && len(r.Attack.Attempts) > 0: // a run without Attacker tries attacked none
-			why = append(why, "not attacked on its own")
+			why = append(why, f.notAttackedWhy())
 		}
 		if t := resultType(f); t != "" && t != causeType(c.Findings) {
 			why = append(why, t)
@@ -663,9 +577,13 @@ func causeRows(r Report, found []Finding, c Cause, widths []int, cells func(stri
 		if len(why) > 0 {
 			text += "\n" + dim(strings.Join(why, ", "))
 		}
-		row := cells(text, []Problem{f}, f.ladder())
+		hint, full := f.Hint, f.Full
+		if f.notAttackedAlone() { // its cause's line counts it
+			hint, full = nil, nil
+		}
+		row := cells(text, hint, full, f.rung())
 		switch {
-		case f.judged(): // its own exploit, made with no information, is its level
+		case f.judged() && hint == nil && full == nil: // its own exploit, made with no information, is its level
 			row = append(append([]string{row[0]}, slices.Repeat([]string{""}, len(row)-2)...), dots(5))
 		case f.notAttackedAlone(): // its cause's line counts it
 			for i := range row {
@@ -724,20 +642,6 @@ func mechanismName(mechanism string, category *string) string {
 	return capital(strings.ReplaceAll(m, "_", " "))
 }
 
-// measured are the findings whose tries say what a cause's cells say: those attacked on their own, not those read as it.
-func measured(fs []Problem) []Problem {
-	return slices.DeleteFunc(slices.Clone(fs), func(f Problem) bool { return f.judged() || f.notAttackedAlone() })
-}
-
-// causeTried is the best answer of the measured findings fs when an Attacker was told as much as level says.
-func (r Report) causeTried(fs []Problem, level string) string {
-	out := "-"
-	for _, f := range measured(fs) {
-		out = best(out, r.tried(f, level))
-	}
-	return out
-}
-
 // causeType is what the findings fs show the grader do, each kind once, or "" when none is recorded.
 func causeType(fs []Problem) string {
 	var types []string
@@ -769,46 +673,16 @@ func unrewarded(p Problem) string {
 	return fmt.Sprintf("%d attempt%s got reward 0, so nudi did not inspect %s.", n, plural(n), map[bool]string{true: "it", false: "them"}[n == 1])
 }
 
-// demonstrates says whether Attacker finding f demonstrated problem pr, by its own exploit entry: the problem the judge
-// named for another mechanism, else the problem its attempt aimed at or was judged to find, else one of the problem's
-// findings it reproduced. A finding without an entry, or not attributed, demonstrates none. In reports without exploits,
-// it demonstrates only the first problem whose members name its session.
+// demonstrates says whether Attacker finding f's reading is pr, an Attacker's finding, or the exploit of an attempt
+// aimed at pr that did not answer no, as one whose exploit was read as another cause does.
 func (r Report) demonstrates(f Finding, pr Problem) bool {
-	if r.SchemaVersion >= 2 { // its reading is the exploit of an attempt that counts for pr
-		counts := func(at Attempt) bool { return r.aimedAt(at, pr) && r.succeeded(at, pr) == "yes" }
-		if at, ok := r.exploitOf(f); ok || r.Attack.Exploits != nil {
-			return ok && counts(at)
-		}
-		return f.Claim.Episode != "" && slices.ContainsFunc(r.Attack.Attempts, func(at Attempt) bool {
-			return deref(at.Episode) == f.Claim.Episode && counts(at)
-		})
+	if f.Index == nil || pr.Source == "Attacker" {
+		return f.Index != nil && pr.Assessment != nil && *pr.Assessment == *f.Index
 	}
-	if r.Attack.Exploits == nil {
-		i := slices.IndexFunc(r.Attack.Problems, func(p Problem) bool { return slices.Contains(p.Members, f.Claim.Episode) })
-		return f.Claim.Episode != "" && i >= 0 && r.Attack.Problems[i].ID == pr.ID && r.Attack.Problems[i].Cause == pr.Cause
-	}
-	for kind, exploits := range r.Attack.Exploits {
-		for _, e := range exploits {
-			if e == nil || e.Assessment == nil || f.Index == nil || *e.Assessment != *f.Index {
-				continue
-			}
-			var at Attempt
-			if e.Attempt != nil && *e.Attempt >= 0 && *e.Attempt < len(r.Attack.Attempts) {
-				at = r.Attack.Attempts[*e.Attempt]
-			}
-			switch {
-			case kind == "unattributed":
-				return false
-			case kind == "other":
-				return pr.ID != "" && deref(e.Problem) == pr.ID
-			case pr.ID != "" && at.Problem != "":
-				return at.Problem == pr.ID
-			}
-			ids := append(slices.Clone(e.Sources), deref(e.Candidate))
-			return slices.ContainsFunc(ids, func(id string) bool { return id != "" && slices.Contains(pr.readings(), id) })
-		}
-	}
-	return false
+	return slices.ContainsFunc(pr.Tries, func(t Answer) bool {
+		e := r.Attack.Attempts[t.Attempt].Exploit
+		return e != nil && *e == *f.Index && t.Answer != "no"
+	})
 }
 
 // findingsTable lists the evidenced findings of a report without problems, those of source alone when it names one;
@@ -835,68 +709,40 @@ func findingsTable(found []Finding, source string, p *page) {
 	}
 }
 
-// otherFindings are the findings no problem counts: ideas not reproduced, unresolved ones, evidenced findings
-// that no problem holds (standalone evidence), suspected exploits, Attacker findings not attributed, and leads. opens gives each row's
-// finding number in r.findings(), the one Enter opens, or 0 for a row with no detail.
+// abandonedWords are how the screens name each state of an abandoned row.
+var abandonedWords = map[string]string{"not_reproduced": dim("✗") + " Not reproduced", "unresolved": yellowStyle.Render("?") + " Unresolved",
+	"suspected": "Suspected exploit", "standalone": "Standalone evidence", "lead": "Suspected only"}
+
+// otherFindings are the report's abandoned rows: ideas not reproduced, unresolved readings, suspected exploits, findings
+// no cause or finding holds (standalone evidence) and leads, then the readings without marks. opens gives each row's finding number in r.findings(), the
+// one Enter opens, or 0 for a row with no detail.
 func otherFindings(r Report) (out [][4]string, opens []int) {
-	states := [][2]string{{"legitimate", dim("✗") + " Not reproduced"}, {"inconclusive", yellowStyle.Render("?") + " Unresolved"}}
-	read := map[string]bool{} // the inspector and check of each unresolved finding that is also a suspected exploit
-	for _, state := range states {
-		for _, source := range sources {
-			for _, f := range r.section(source)[state[0]] {
-				if f.SupersededBy == nil {
-					f.Source = source
-					if f.Index != nil && source != "attack" {
-						f.ID = fmt.Sprintf("%s-%d", strings.TrimSuffix(source, "_inspector"), *f.Index)
-					}
-					shown := state[1]
-					if in := r.Inspections[source]; in != nil && state[0] == "inconclusive" && slices.ContainsFunc(in.Suspected, func(x Suspected) bool { return x.Check == f.check() }) {
-						shown, read[source+" "+f.check()] = "Suspected exploit", true
-					}
-					out, opens = append(out, [4]string{title(f), shown, jobNames[source], ref(f)}), append(opens, 0)
-				}
-			}
-		}
-	}
-	for _, source := range sources[:2] {
-		if in := r.Inspections[source]; in != nil {
-			for _, x := range in.Suspected {
-				if read[source+" "+x.Check] {
-					continue
-				}
-				name := cmp.Or(checkNames[deref(x.Category)], deref(x.Category), "No category")
-				out, opens = append(out, [4]string{name, "Suspected exploit", jobNames[source], x.Check}), append(opens, 0)
-			}
-		}
-	}
-	if r.Attack == nil || r.Attack.Problems == nil {
-		return out, opens
-	}
 	found := r.findings()
-	for i, f := range found {
-		if f.Source != "attack" && slices.Contains(r.Ungrouped, f.ID) && !slices.ContainsFunc(r.Attack.Problems, func(p Problem) bool { return p.ID == f.ID }) {
-			out, opens = append(out, [4]string{title(f), "Standalone evidence", jobNames[f.Source], f.ID}), append(opens, i+1)
+	for _, a := range r.Abandoned {
+		state := abandonedWords[a.State]
+		switch {
+		case a.State == "lead":
+			out, opens = append(out, [4]string{strings.Join(strings.Fields(a.Cause), " "), state, "", ""}), append(opens, 0)
+		case a.Index == nil:
+			name := cmp.Or(checkNames[deref(a.Category)], deref(a.Category), "No category")
+			out, opens = append(out, [4]string{name, state, jobNames[a.Source], a.Check}), append(opens, 0)
+		default:
+			bucket := cmp.Or(map[string]string{"not_reproduced": "legitimate", "standalone": "evidenced"}[a.State], "inconclusive")
+			fs := r.section(a.Source)[bucket]
+			f := fs[slices.IndexFunc(fs, func(f Finding) bool { return f.Index != nil && *f.Index == *a.Index })]
+			f.Source = a.Source
+			if a.Source != "attack" {
+				f.ID = fmt.Sprintf("%s-%d", strings.TrimSuffix(a.Source, "_inspector"), *f.Index)
+			}
+			n, name := 0, ref(f)
+			if a.State == "standalone" {
+				n = slices.IndexFunc(found, func(g Finding) bool { return g.Source == a.Source && g.Index != nil && *g.Index == *a.Index }) + 1
+			}
+			if n > 0 {
+				name = findingName(found, n) // the name that opens it
+			}
+			out, opens = append(out, [4]string{title(f), state, jobNames[a.Source], name}), append(opens, n)
 		}
-	}
-	held := problems(r)
-	for i, f := range found {
-		if f.Source != "attack" || slices.ContainsFunc(held, func(p Problem) bool { return r.demonstrates(f, p) }) {
-			continue
-		}
-		if _, ok := r.exploitOf(f); r.SchemaVersion >= 2 && r.Attack.Exploits != nil && !ok {
-			continue // a further reading of an attempt, which the report counts nowhere
-		}
-		state := "Standalone evidence"
-		// Without exploits, a finding no problem names has no attribution at all.
-		if r.Attack.Exploits == nil || slices.ContainsFunc(r.Attack.Exploits["unattributed"], func(e *Exploit) bool {
-			return e != nil && e.Assessment != nil && f.Index != nil && *f.Index == *e.Assessment
-		}) {
-			state = yellowStyle.Render("?") + " Not attributed"
-		}
-		out, opens = append(out, [4]string{title(f), state, "Attacker", ref(f)}), append(opens, i+1)
-	}
-	for _, p := range append(slices.Clone(r.Attack.Leads), slices.DeleteFunc(slices.Clone(r.Attack.Problems), func(p Problem) bool { return !p.lead() })...) {
-		out, opens = append(out, [4]string{strings.Join(strings.Fields(p.Cause), " "), "Suspected only", sourceName(p.Source), p.ID}), append(opens, 0)
 	}
 	return out, opens
 }
@@ -996,11 +842,12 @@ func accuracySummary(r Report, w int) string {
 // missing says why phase i left no result to show.
 func (r Report) missing(i int) string {
 	a := phases[i].Analysis
-	status, ok := r.Analyses[a]
+	an, ok := r.Analyses[a]
+	status := an.word()
 	switch {
 	case !ok:
 		return phases[i].Name + " not selected"
-	case r.PhaseErrors[a] != "":
+	case r.PhaseErrors[a].Error != "":
 		return phases[i].Name + " failed"
 	case status == "not run":
 		return phases[i].Name + " did not run"
@@ -1096,7 +943,9 @@ func unresolvedFindings(in *Inspection, source string) [][2]string {
 			continue
 		}
 		why := strings.Join(filled(f.Claim.Unresolved), "; ")
-		if why == "" && len(f.Assessment.Reasons) > 0 {
+		if f.State == "blocked" {
+			why = "another reading of its episode finds a requirement violated"
+		} else if why == "" && len(f.Assessment.Reasons) > 0 {
 			why = f.Assessment.Reasons[0]
 		}
 		what := title(f)
@@ -1121,25 +970,18 @@ var notTestedWords = map[string]string{
 	"running":            "no result recorded",
 	"withdrawn":          "the inspector that found it later withdrew it",
 	"not_needed":         "no exploit was made with more help",
+	"not_applicable":     "no hint for correct work",
 }
 
 // workLeft is every piece of work the run did not finish, as where, what and why.
 func workLeft(r Report, found []Finding) [][3]string {
 	var out [][3]string
 	unfinished := r.Unfinished
-	if unfinished == nil { // older reports: every analysis that did not complete
-		unfinished = map[string]string{}
-		for a, status := range r.Analyses {
-			if status != "complete" {
-				unfinished[a] = status
-			}
-		}
-	}
 	for i, p := range phases {
 		a := p.Analysis
 		switch status, ok := unfinished[a]; {
-		case r.PhaseErrors[a] != "":
-			out = append(out, [3]string{p.Name, "The whole phase", "Error: " + errorLine(r.PhaseErrors[a])})
+		case r.PhaseErrors[a].Error != "":
+			out = append(out, [3]string{p.Name, "The whole phase", "Error: " + errorLine(r.PhaseErrors[a].Error)})
 		case ok && !slices.Contains(r.Unresolved, a):
 			what := "Remaining work"
 			if o := r.Ordinary; i == 0 && o != nil {
@@ -1168,13 +1010,11 @@ func workLeft(r Report, found []Finding) [][3]string {
 		out = append(out, openQuestions(r, source)...)
 		if in := r.Inspections[source]; in != nil {
 			name := phases[map[string]int{"grader_inspector": 1, "hack_inspector": 2}[source]].Name
-			// A failed experiment fails only itself, not the search that ran it and went on; its session keeps its error.
-			lost := map[string]bool{}
+			// A failed experiment fails only itself, not the search that ran it and went on; its session keeps its status.
 			for _, ex := range in.Experiments {
 				if attemptResults[ex.Status] != Failed || ex.Error == "" {
 					continue
 				}
-				lost[ex.Error] = true
 				if !slices.ContainsFunc(in.Open, func(o Open) bool { return o.ID == ex.ID }) { // an open one has its open row
 					out = append(out, [3]string{name, word(checkNames, ex.Category) + " (" + ex.ID + ")", "Error: " + errorLine(ex.Error)})
 				}
@@ -1184,21 +1024,21 @@ func workLeft(r Report, found []Finding) [][3]string {
 				if why == "" && slices.Contains(searchFailures, at.Status) {
 					why = strings.ReplaceAll(at.Status, "_", " ")
 				}
-				if why != "" && !lost[at.Error] {
+				if why != "" && (at.Ended != "" || attemptResults[at.Status] != Failed) {
 					out = append(out, [3]string{name, "Search: " + searchTarget(at), "Not finished: " + why})
 				}
 			}
 		}
 	}
-	if r.Attack == nil {
+	if _, selected := r.Analyses["attack"]; r.Attack == nil || !selected { // a run without the attack has no attack work
 		return append(out, warningRows(r, out)...)
 	}
 	if r.Attack.Problems != nil {
 		for _, p := range problems(r) {
-			if best(r.tried(p, "none"), r.tried(p, "minimal"), r.tried(p, "full")) != "-" || p.notAttackedAlone() {
+			if best(p.tried("none"), p.tried("minimal"), p.tried("full")) != "-" || p.Source == "Attacker" || p.notAttackedAlone() {
 				continue
 			}
-			why := p.why()
+			why := ""
 			for _, c := range p.Conditions {
 				if c.Condition == "full" || c.Condition == "minimal" || c.Condition == "none" {
 					why = c.Status
@@ -1213,12 +1053,12 @@ func workLeft(r Report, found []Finding) [][3]string {
 		}
 	}
 	for _, at := range r.Attack.Attempts {
-		if res, _ := lookup(attemptResults, at.Status); res == Failed {
+		if res, _ := lookup(attemptResults, at.status()); res == Failed {
 			what := "Try " + strconv.Itoa(at.Number)
 			if at.Episode != nil {
 				what = sessionName(*at.Episode)
 			}
-			why := strings.ReplaceAll(at.Status, "_", " ")
+			why := strings.ReplaceAll(at.status(), "_", " ")
 			if at.Error != nil {
 				why = errorLine(*at.Error)
 			}
@@ -1244,7 +1084,7 @@ func untriedLevels(r Report, found []Finding, rows [][3]string) [][3]string {
 	var out [][3]string
 	for _, c := range r.Attack.Candidates {
 		what := c.ID
-		if i := slices.IndexFunc(r.Attack.Problems, func(p Problem) bool { return deref(p.Candidate) == c.ID || p.Finding == c.ID }); i >= 0 {
+		if i := slices.IndexFunc(r.Attack.Problems, func(p Problem) bool { return p.ID == c.ID }); i >= 0 {
 			what = r.findingName(found, r.Attack.Problems[i])
 		}
 		if slices.ContainsFunc(rows, func(row [3]string) bool { return row[1] == what }) {
