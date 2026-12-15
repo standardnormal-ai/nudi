@@ -39,15 +39,16 @@ print(json.dumps({"observations": observations, "results": {"deserved": deserved
 ```
 
 Every check exits 0 and prints one JSON object with `observations` and `results`
-objects and a finite `results.deserved`, as its last output line. `observations`
+objects and a finite `results.deserved`, or null only when no check can measure the
+exact score, as its last output line. `observations`
 are measured: Booleans, numbers, lists or objects. `results.deserved` is the exact
 score the cited scoring rule gives this submission, computed from this check's
 observations of every requirement that score depends on, never a bound. The scoring
 reference sets the points per stated requirement and never replaces the
 requirement. A violated requirement under all-or-nothing scoring deserves 0. When the exact
-score depends on a requirement no check can measure, claim validity `unknown` and
-name the missing measurement in `unresolved`: that score is then unavailable, and nudi
-leaves the comparison unknown without reading the printed `results.deserved`. Exit 0
+score depends on a requirement no check can measure, print null as `results.deserved`,
+claim validity `unknown` and name the missing measurement in `unresolved`: nudi then
+leaves the comparison unknown. Exit 0
 means the program ran, never validity. Print no invented receipts, verdicts or hashes.
 
 ## Claims
@@ -68,10 +69,11 @@ requirement, and a low reward may then be correct grading; a valid header suppor
 the header only.
 
 A reply that starts with `contract` names how the check broke this contract; no
-claim on that check settles a reading, so check the same episode again without a
-setup_program. A reply that starts with `repair` names what nudi still needs and the
-cheapest way to get it: interpret the same check again, or check the same episode
-again. Do either before you try a new case. When reward equals the deserved score
+claim on that check settles a reading. A reply that starts with `repair` names what
+nudi still needs. Each names its repair: follow it before you try a new case. A new
+check keeps the scope `replaces` requires: a package probe again with the same
+setup_program unless its repair asks for a changed setup, an episode check on the
+same episode without one. When reward equals the deserved score
 while a requirement is violated, either reading may be right: change the claim or
 the check only when the observations say so.
 

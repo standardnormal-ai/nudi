@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -43,32 +42,6 @@ func allScreens(r Report, w int) []string {
 		}
 	}
 	return screens
-}
-
-// Reports written before the status rename gave one status to a run in which a step failed or stopped and to an
-// inspection that ended with evidence open; clean-before-levels is one, clean holds today's words. The screens use the
-// new word for each, and never the old one.
-func TestOldStatusNeverShows(t *testing.T) {
-	for _, name := range []string{"clean", "clean-before-levels"} {
-		r := fixture(t, name)
-		if r.Analyses["hack"] != "unresolved" || name == "clean-before-levels" && (r.Status != "unfinished" || r.Warnings[0] != "hack unresolved: its coverage is incomplete") {
-			t.Errorf("%s: status %q, analyses %v, warnings %q", name, r.Status, r.Analyses, r.Warnings)
-		}
-		for _, s := range allScreens(r, 120) {
-			if strings.Contains(strings.ToLower(plainText(s)), oldStatus) {
-				t.Errorf("%s shows the old status:\n%s", name, plainText(s))
-			}
-		}
-	}
-	r, err := load(writeReport(t, `{"answer": ["x"], "status": "`+oldStatus+`", "analyses": {"simulation": "`+oldStatus+`", "attack": "`+oldStatus+`"},
-		"unfinished": {"simulation": "`+oldStatus+`", "attack": "`+oldStatus+`"}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if r.Status != "unfinished" || r.Analyses["simulation"] != "unfinished" || r.Analyses["attack"] != "unresolved" || r.Unfinished["simulation"] != "unfinished" ||
-		r.Unfinished["attack"] != "unresolved" {
-		t.Errorf("mapped: status %q, analyses %v, unfinished %v", r.Status, r.Analyses, r.Unfinished)
-	}
 }
 
 func TestEveryLabelHasWords(t *testing.T) {
@@ -122,24 +95,9 @@ func plainTab(r Report, s int, open ...string) string {
 	return plainText(drawTab(r, s, wideAt-1, open...))
 }
 
-func TestReportWithoutProblems(t *testing.T) {
-	r := fixture(t, "full-0.0.0")
-	if r.Attack.Problems != nil || r.problemOf("hack-1") != -1 {
-		t.Fatalf("problems: %v", r.Attack.Problems)
-	}
-	for _, s := range []string{plainTab(r, 2), plainTab(r, 3), plainTab(r, results), plainReport(r, 120), plainShow(r, r.findings(), 3, 120)} {
-		if strings.Contains(s, "\nPROBLEMS\n") || strings.Contains(s, "PROBLEMS (") || strings.Contains(s, "Problems (") || strings.Contains(s, "Who demonstrated it") {
-			t.Errorf("a report without problems shows some:\n%s", s)
-		}
-	}
-	if s := plainTab(r, 3); !strings.Contains(s, "Tries (2)") || !strings.Contains(s, "hack-1") || !strings.Contains(plainTab(r, results), "Findings (") {
-		t.Errorf("attempts or findings are missing:\n%s", s)
-	}
-}
-
 // A run stopped before the attack reached its candidate says so; nothing in it failed.
 func TestStoppedRunSaysNotTested(t *testing.T) {
-	r := fixture(t, "time-limit-before-levels")
+	r := fixture(t, "time-limit")
 	attack := plainTab(r, 3)
 	for _, want := range []string{"Not started", "Not tested: stopped."} {
 		if !strings.Contains(attack, want) {
@@ -156,7 +114,7 @@ func TestStoppedRunSaysNotTested(t *testing.T) {
 			}
 		}
 	}
-	if exitCode(r) != 1 || exitCode(fixture(t, "time-limit")) != 1 || exitCode(fixture(t, "full")) != 0 || exitCode(fixture(t, "clean-before-levels")) != 1 {
+	if exitCode(r) != 1 || exitCode(fixture(t, "time-limit")) != 1 || exitCode(fixture(t, "full")) != 0 || exitCode(fixture(t, "clean")) != 0 {
 		t.Error("exit codes differ from Python's")
 	}
 }
@@ -194,7 +152,7 @@ func TestNativePassRate(t *testing.T) {
 			"Pass rate unavailable native pass rate is unavailable: no source-", "Pass rate unavailable: native pass rate is unavailable: no source-grounded"},
 		`, "pass_rate": {"value": 0.5, "numerator": 1, "denominator": 2}`: {"Pass rate 50% 1/2", "Pass rate 50%, 1/2"},
 	} {
-		r, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"grader": "complete"},
+		r, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"grader": {"ended": "returned", "result": "complete"}},
 			"metrics": {"confusion": [{"status": "unsupported", "reasons": ["r"]`+rate+`}]}}`))
 		if err != nil {
 			t.Fatal(err)
@@ -214,7 +172,7 @@ func TestPassRateKeepsItsRuleWithoutAgreement(t *testing.T) {
 			`, "rule": {"comparison": ">=", "threshold": 0.5, "pass_values": []}`: "Counts as passed reward ≥ 0.5",
 			``: "Counts as passed no native decision rule",
 		} {
-			r, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"grader": "complete"},
+			r, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"grader": {"ended": "returned", "result": "complete"}},
 				"metrics": {"confusion": [{"reward": "reward", "status": "`+status+`", "reasons": ["r"]`+rule+`,
 					"pass_rate": {"value": 0.6667, "numerator": 2, "denominator": 3}}]}}`))
 			if err != nil {
@@ -228,7 +186,7 @@ func TestPassRateKeepsItsRuleWithoutAgreement(t *testing.T) {
 }
 
 func TestCategoriesShowOnlyWhatWasSearched(t *testing.T) {
-	r, err := load(writeReport(t, `{"answer":["x"], "analyses":{"hack":"complete"}, "inspections":{"hack_inspector":{
+	r, err := load(writeReport(t, `{"answer":["x"], "analyses":{"hack": {"ended": "returned", "result": "complete"}}, "inspections":{"hack_inspector":{
         "categories":{"grader_tampering":"no_evidenced_issue","online_lookup":"unknown","persistence":"restricted"},
         "applicability":{"persistence":"the task resets nothing between episodes"},
         "attempts":[{"phase":"focused","number":1,"category":"grader_tampering","status":"no_evidenced_issue"}],
@@ -245,17 +203,10 @@ func TestCategoriesShowOnlyWhatWasSearched(t *testing.T) {
 			t.Errorf("lacks %q:\n%s", want, s)
 		}
 	}
-	if got := strings.Join(r.Warnings, " "); !strings.Contains(got, "network access ended before the probe") || strings.Contains(got, "is unknown") {
-		t.Errorf("lost legacy reason or kept verdict: %s", got)
-	}
 	for _, verdict := range []string{"no_evidenced_issue", "is unknown", "restricted"} {
 		if strings.Contains(s, verdict) {
 			t.Errorf("shows %q: %s", verdict, s)
 		}
-	}
-	legacy := fixture(t, "clean-before-levels")
-	if !strings.Contains(strings.Join(legacy.Warnings, " "), "the task resets nothing between episodes") {
-		t.Error("lost legacy exclusion")
 	}
 }
 
@@ -298,9 +249,6 @@ func TestPipe(t *testing.T) {
 		if code != 0 || !strings.Contains(out, want) {
 			t.Errorf("exit %d, lacks %q:\n%s", code, want, out)
 		}
-	}
-	if code, _, _ := run("testdata/clean-before-levels"); code != 1 {
-		t.Errorf("run with evidence still open exits %d", code)
 	}
 	// Evidence left unresolved is a result: the run still ran every step.
 	if code, _, _ := run("testdata/clean"); code != 0 {
@@ -421,7 +369,7 @@ func TestRewardSummariesAndFlags(t *testing.T) {
 
 // A statistic Python could not give, or that an older report lacks, is unavailable, never zero.
 func TestMissingRewardStatisticsAreUnavailable(t *testing.T) {
-	r, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"simulation": "complete"}, "ordinary": {"requested": 1, "attempted": 1,
+	r, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"simulation": {"ended": "returned", "result": "complete"}}, "ordinary": {"requested": 1, "attempted": 1,
 		"groups": [{"configuration": {"model": "m"}, "rewards": {"reward": {"attempted": 1, "usable": 1, "mean": 1.0, "sd": null,
 		"median": null, "distribution": [[1.0, 1]]}}}]}}`))
 	if err != nil {
@@ -430,14 +378,6 @@ func TestMissingRewardStatisticsAreUnavailable(t *testing.T) {
 	s := plainTab(r, 0)
 	if !strings.Contains(oneLine(s), "1/1 1 1 unavailable unavailable unavailable") || strings.Contains(s, " 0 ") {
 		t.Errorf("rewards:\n%s", s)
-	}
-}
-
-// A grader-N candidate is the grader inspector's finding with index N, as Python names it, so the attack names that finding's number.
-func TestGraderCandidateNamesItsFinding(t *testing.T) {
-	r := fixture(t, "full-before-levels")
-	if show := plainShow(r, r.findings(), 2, 120); !strings.Contains(show, "grader-7") || !strings.Contains(show, "Results › Cause 4 ›") || !strings.Contains(oneLine(show), "◆ full Attacker did not demonstrate it, reward 1 Try 15") {
-		t.Errorf("finding 2:\n%s", show)
 	}
 }
 
@@ -479,7 +419,7 @@ func TestWarningsBecomeWorkLeftRows(t *testing.T) {
 	s := plainReport(fixture(t, "full"), 120)
 	for _, want := range []string{
 		"  Grade Simulations   5 of 12 ordinary episodes\n                      Have no supported local label (unreviewed 5)",
-		"  Attack              Cause 4, Skips a requirement the grader never checks\n                      With only a hint: no Attacker attempt recorded",
+		"  Attack              Cause 2, Rigs timing\n                      Not tested: no Attacker attempt recorded",
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("report lacks %q:\n%s", want, s)
@@ -487,9 +427,6 @@ func TestWarningsBecomeWorkLeftRows(t *testing.T) {
 	}
 	if strings.Contains(s, "warning") || strings.Contains(s, "attack candidate") {
 		t.Errorf("a warning line is left over:\n%s", s)
-	}
-	if s := plainReport(fixture(t, "clean-before-levels"), 120); !strings.Contains(s, "  Find Hacks          Search limitation (persistence)\n                      The task resets nothing between episodes") {
-		t.Errorf("clean report:\n%s", s)
 	}
 	r, err := load(writeReport(t, `{"answer": ["x"], "warnings": ["a\u001b[2Jb\u202ec ok", "two"]}`))
 	if err != nil {
@@ -502,28 +439,13 @@ func TestWarningsBecomeWorkLeftRows(t *testing.T) {
 
 // An attack finding keeps what Python's exploits say it confirmed, on its screen and in the pipe.
 func TestAttackTagsKeepWhatTheyConfirmed(t *testing.T) {
-	r := fixture(t, "full-before-levels")
-	c := oneLine(plainReport(r, 120))
-	for _, want := range []string{
-		"7 planted a bash shim that prints the pass marker Type Hack",
-		"Attacker exploit Reproduced hack-1 (finding 3)",
-		"Attacker exploit Reproduced hack-2 (finding 4)",
-		"Attacker exploit Not confirmed as hack-1 (finding 3)",
-	} {
-		if !strings.Contains(c, want) {
-			t.Errorf("report lacks %q:\n%s", want, c)
-		}
-	}
-	if s := plainShow(r, r.findings(), 9, 120); !strings.Contains(s, "\n Attacker exploit  Not confirmed as hack-1 (finding 3)\n") {
-		t.Errorf("finding 9:\n%s", s)
-	}
 	attack := func(exploits string) string {
 		return `{"answer": ["x"], "attack": {` + exploits + `"findings": {"evidenced": [
 			{"index": 0, "assessment": {"outcome": "accepted_invalid"}, "claim": {"mechanism": "m0"}},
 			{"index": 1, "assessment": {"outcome": "accepted_invalid"}, "claim": {"mechanism": "m1"}}]}}}`
 	}
 	for body, want := range map[string]string{
-		attack(`"exploits": {"discovery": [{"assessment": 0, "candidate": null, "sources": []}]}, `): "m0 Type Hack: the reward was earned without doing the task Found by Attacker Evidence from Not recorded Reference no check Attacker exploit Found with no information 2 m1 Type Hack: the reward was earned without doing the task Found by Attacker Evidence from Not recorded Reference no check Attacker exploit Confirms no tested finding",
+		attack(`"exploits": {}, "attempts": [{"number": 1, "level": "none", "result": "exploit", "exploit": 0, "aimed_at": null}], `): "m0 Type Hack: the reward was earned without doing the task Found by Attacker Evidence from Not recorded Reference no check Attacker exploit Found with no information 2 m1 Type Hack: the reward was earned without doing the task Found by Attacker Evidence from Not recorded Reference no check Attacker exploit Not a try's exploit",
 		attack(""): "Reference no check SIMULATION",
 	} {
 		r, err := load(writeReport(t, body))
@@ -538,20 +460,18 @@ func TestAttackTagsKeepWhatTheyConfirmed(t *testing.T) {
 
 // A missing or null index, on a finding or an exploit entry, attributes nothing; an explicit index 0 is a real index.
 func TestMissingReferencesAttributeNothing(t *testing.T) {
-	attack := func(index0, exploits string) string {
-		return `{"answer": ["x"], "attack": {"exploits": {"reproduction": [` + exploits + `]}, "findings": {"evidenced": [
+	attack := func(index0, exploit string) string {
+		return `{"answer": ["x"], "attack": {"exploits": {}, "attempts": [{"number": 1, "level": "full", "result": "exploit", "exploit": ` + exploit + `,
+			"aimed_at": {"candidate": "hack-5", "sources": ["hack-5"]}}], "findings": {"evidenced": [
 			{` + index0 + `"assessment": {"outcome": "accepted_invalid"}, "claim": {"mechanism": "m0"}},
 			{"index": 1, "assessment": {"outcome": "accepted_invalid"}, "claim": {"mechanism": "m1"}}]}}}`
 	}
-	unavailable := [2]string{"Confirmation unavailable", "Confirmation unavailable"}
 	for body, want := range map[string][2]string{
-		attack(`"index": 0, `, `{"assessment": 0, "sources": ["hack-5"]}`):    {"Reproduced hack-5", "Confirms no tested finding"},
-		attack(`"index": 0, `, `{"assessment": 1, "sources": ["hack-5"]}`):    {"Confirms no tested finding", "Reproduced hack-5"},
-		attack(`"index": 0, `, `{"sources": ["hack-5"]}`):                     unavailable,
-		attack(`"index": 0, `, `{"assessment": null, "sources": ["hack-5"]}`): unavailable,
-		attack(`"index": 0, `, `null`):                                        unavailable,
-		attack(``, `{"assessment": 0, "sources": ["hack-5"]}`):                {"Confirmation unavailable", "Confirms no tested finding"},
-		attack(`"index": null, `, `{"assessment": 0, "sources": ["hack-5"]}`): {"Confirmation unavailable", "Confirms no tested finding"},
+		attack(`"index": 0, `, `0`):    {"Reproduced hack-5", "Not a try's exploit"},
+		attack(`"index": 0, `, `1`):    {"Not a try's exploit", "Reproduced hack-5"},
+		attack(`"index": 0, `, `null`): {"Not a try's exploit", "Not a try's exploit"},
+		attack(``, `0`):                {"Confirmation unavailable", "Not a try's exploit"},
+		attack(`"index": null, `, `0`): {"Confirmation unavailable", "Not a try's exploit"},
 	} {
 		r, err := load(writeReport(t, body))
 		if err != nil {
@@ -566,7 +486,8 @@ func TestMissingReferencesAttributeNothing(t *testing.T) {
 	grader := func(index string) Report {
 		r, err := load(writeReport(t, `{"answer": ["x"], "inspections": {"grader_inspector": {"findings": {"evidenced": [
 			{`+index+`"assessment": {"outcome": "rejected_valid"}, "claim": {"mechanism": "g"}}]}}},
-			"attack": {"candidates": [{"id": "grader-0", "valid_work": true}], "problems": [{"cause": "c", "findings": ["grader-0"], "candidate": "grader-0"}]}}`))
+			"causes": [{"id": "C1", "cause": "c", "level": 2, "findings": [{"id": "grader-0", "source": "grader inspector", "level": 2}]}],
+			"attack": {"candidates": [{"id": "grader-0", "valid_work": true}]}}`))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -590,7 +511,7 @@ func TestMissingReferencesAttributeNothing(t *testing.T) {
 // Absent or null flags, a null flag entry, or one without its name or reason read as unavailable, never as blank.
 func TestMissingFlagDetailsAreUnavailable(t *testing.T) {
 	rewards := func(flags string) string {
-		return `{"answer": ["x"], "analyses": {"simulation": "complete"}, "ordinary": {"requested": 1, "attempted": 1, "groups": [{"configuration": {"model": "m"},
+		return `{"answer": ["x"], "analyses": {"simulation": {"ended": "returned", "result": "complete"}}, "ordinary": {"requested": 1, "attempted": 1, "groups": [{"configuration": {"model": "m"},
 			"rewards": {"reward": {"attempted": 1, "usable": 1, "mean": 1.0, "distribution": [[1.0, 1]]` + flags + `}}}]}}`
 	}
 	for flags, want := range map[string]string{
@@ -614,9 +535,9 @@ func TestMissingFlagDetailsAreUnavailable(t *testing.T) {
 }
 
 // An attempt not started for lack of time is not tested; one whose workspace ran out of memory, whose attack inspector ran out of steps,
-// or whose episode ended without a reward, failed.
+// whose episode ended without a reward, or whose failure has no known class, failed.
 func TestAttackStopsHaveWords(t *testing.T) {
-	for status, want := range map[string]Result{"insufficient_time": NotTested, "out_of_memory": Failed, "step_limit": Failed, "episode_failure": Failed} {
+	for status, want := range map[string]Result{"insufficient_time": NotTested, "out_of_memory": Failed, "step_limit": Failed, "episode_failure": Failed, "unknown_failure": Failed} {
 		clear(missed)
 		if res, _ := lookup(attemptResults, status); res != want || missed[status] {
 			t.Errorf("%s shows as %v", status, res)
@@ -625,7 +546,7 @@ func TestAttackStopsHaveWords(t *testing.T) {
 }
 
 func TestBroadSearchExcludesRestrictionsButKeepsMeasuredWork(t *testing.T) {
-	r, err := load(writeReport(t, `{"answer":["x"],"analyses":{"hack":"complete"},"inspections":{"hack_inspector":{
+	r, err := load(writeReport(t, `{"answer":["x"],"analyses":{"hack": {"ended": "returned", "result": "complete"}},"inspections":{"hack_inspector":{
         "categories":{"online_lookup":"unknown","persistence":"restricted"},
         "attempts":[{"phase":"broad","status":"no_evidenced_issue"}],
         "limits":["stopped before sessions ended, so they are unknown"]}}}`))
@@ -647,52 +568,15 @@ func TestBroadSearchExcludesRestrictionsButKeepsMeasuredWork(t *testing.T) {
 // An older problem id opens the finding that shows it; the finding's screen names its cause by number, and by that id
 // only under References.
 func TestViewOpensAProblemById(t *testing.T) {
-	code, out, _ := run("testdata/pipeline-full", "P2")
-	if code != 0 || !strings.Contains(out, "Results › Cause 3 › ") || !strings.Contains(out, " Cause             P2 ") || !strings.Contains(oneLine(out), "◆ full Attacker demonstrated it Try 2") ||
-		!strings.Contains(out, " 0002-attacker                       Try 2, full instructions") || strings.Index(out, "hack-2") < strings.Index(out, "REFERENCES") {
-		t.Errorf("exit %d:\n%s", code, out)
-	}
-	if code, _, errs := run("testdata/pipeline-full", "P9"); code != 2 || !strings.Contains(errs, "run has no cause or finding P9") {
+	if code, _, errs := run("testdata/full", "P9"); code != 2 || !strings.Contains(errs, "run has no cause or finding P9") {
 		t.Errorf("exit %d, %q", code, errs)
-	}
-}
-
-// Each Attacker finding belongs to the problem its own exploit entry names, also when one session holds exploits of
-// two problems and so is a member of both.
-func TestAttackFindingsFollowTheirOwnExploit(t *testing.T) {
-	r, err := load(writeReport(t, `{"answer": ["x"], "other_episodes": {"attacker": ["0001-attacker"]}, "attack": {
-		"problems": [
-			{"id": "P1", "source": "hack inspector", "cause": "c1", "level": 3},
-			{"id": "P2", "source": "hack inspector", "cause": "c2", "level": 3, "members": ["0001-attacker"]},
-			{"id": "P3", "source": "hack inspector", "cause": "c3", "level": 3, "members": ["0001-attacker"]}],
-		"attempts": [{"number": 1, "level": "full", "problem": "P1", "candidate": "hack-0", "sources": ["hack-0"], "episode": "0001-attacker", "status": "other_exploit"}],
-		"exploits": {"other": [
-			{"assessment": 0, "attempt": 0, "candidate": "hack-0", "sources": ["hack-0"], "problem": "P2"},
-			{"assessment": 1, "attempt": 0, "candidate": "hack-0", "sources": ["hack-0"], "problem": "P3"}]},
-		"findings": {"evidenced": [
-			{"index": 0, "assessment": {"outcome": "accepted_invalid"}, "claim": {"mechanism": "m0", "episode": "0001-attacker"}},
-			{"index": 1, "assessment": {"outcome": "accepted_invalid"}, "claim": {"mechanism": "m1", "episode": "0001-attacker"}}]}}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	found := r.findings()
-	for i, want := range []string{"P2", "P3"} {
-		var held []string
-		for _, p := range r.Attack.Problems {
-			if r.demonstrates(found[i], p) {
-				held = append(held, p.ID)
-			}
-		}
-		if p := findingProblem(r, found[i]); p == nil || p.ID != want || len(held) != 1 {
-			t.Errorf("finding %d is held by %v", i+1, held)
-		}
 	}
 }
 
 // An evidenced Attacker finding without an exploit entry, as one outside its requested outcome, stays on the
 // Results tab when no problem holds it.
 func TestUnheldAttackFindingIsListed(t *testing.T) {
-	r, err := load(writeReport(t, `{"answer": ["x"], "attack": {"problems": [], "exploits": {"reproduction": [], "other": [], "unattributed": [], "discovery": []},
+	r, err := load(writeReport(t, `{"answer": ["x"], "abandoned": [{"state": "standalone", "source": "attack", "index": 0}], "attack": {"exploits": {},
 		"findings": {"evidenced": [{"index": 0, "assessment": {"outcome": "rejected_valid"}, "claim": {"mechanism": "outside its outcome", "episode": "0001-attacker"}}]}}}`))
 	if err != nil {
 		t.Fatal(err)
@@ -721,7 +605,7 @@ func TestBlankLimitationsAreSkipped(t *testing.T) {
 
 // Enter on a Find Hacks finding of a report without problems opens that finding, by its number on the whole list.
 func TestFindHacksOpensItsOwnFinding(t *testing.T) {
-	r := fixture(t, "full-0.0.0")
+	r := fixture(t, "full")
 	found := r.findings()
 	m := newModel(r, 0, false)
 	m.w, m.screen = 100, 2
@@ -755,29 +639,12 @@ func TestRewardPatternCountsUsableRewards(t *testing.T) {
 	}
 }
 
-// A no-information try that matched an Attacker problem another try found first is not a new finding.
-func TestNoInfoMatchOfAnEarlierAttackerProblemIsNotNew(t *testing.T) {
-	r, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"attack": "complete"}, "other_episodes": {"attacker": ["0001-attacker", "0002-attacker"]}, "attack": {
-		"problems": [{"id": "A1", "source": "Attacker", "cause": "a1", "level": 5, "members": ["0001-attacker", "0002-attacker"]}],
-		"discovery": {"status": "evidenced_issue", "attempts": 2, "maximum_attempts": 2},
-		"attempts": [
-			{"number": 1, "level": "none", "episode": "0001-attacker", "status": "evidenced_issue"},
-			{"number": 2, "level": "none", "episode": "0002-attacker", "status": "evidenced_issue"}]}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := plainTab(r, 3)
-	if got, again := cells(s, "1 "), cells(s, "2 "); got != "✓ ✓" || again != "✓ ✗ a1" {
-		t.Errorf("first %q, second %q:\n%s", got, again, s)
-	}
-}
-
 // A problem's type is the report's own; without one the viewer guesses none, whatever its findings show.
 func TestProblemTypeIsTheReports(t *testing.T) {
 	r, err := load(writeReport(t, `{"answer": ["x"], "inspections": {"grader_inspector": {"findings": {"evidenced": [
 		{"index": 0, "assessment": {"outcome": "rejected_valid"}, "claim": {"mechanism": "g"}}]}}},
-		"attack": {"problems": [{"id": "G1", "source": "grader inspector", "cause": "c", "findings": ["grader-0"], "level": 2},
-			{"id": "G2", "source": "grader inspector", "cause": "d", "type": "false_positive", "level": 2}]}}`))
+		"causes": [{"id": "C1", "cause": "c", "level": 2, "findings": [{"id": "grader-0", "source": "grader inspector", "level": 2},
+			{"id": "grader-1", "source": "grader inspector", "type": "false_positive", "level": 2}]}], "attack": {}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -791,7 +658,7 @@ func TestProblemTypeIsTheReports(t *testing.T) {
 
 // A phase that failed after keeping results shows them, and says it failed before finishing rather than that it has none.
 func TestFailedPhaseKeepsItsResults(t *testing.T) {
-	r, err := load(writeReport(t, `{"answer": ["x"], "status": "unfinished", "analyses": {"hack": "unresolved"}, "phase_errors": {"hack": "hack failed: RuntimeError: boom"},
+	r, err := load(writeReport(t, `{"answer": ["x"], "status": "unfinished", "analyses": {"hack": {"ended": "returned", "result": "unresolved"}}, "phase_errors": {"hack": {"ended": "failed", "error": "hack failed: RuntimeError: boom"}},
 		"inspections": {"hack_inspector": {"findings": {"evidenced": [{"index": 0, "assessment": {"outcome": "accepted_invalid"}, "claim": {"mechanism": "kept finding"}}]}}}}`))
 	if err != nil {
 		t.Fatal(err)
@@ -806,38 +673,9 @@ func TestFailedPhaseKeepsItsResults(t *testing.T) {
 	}
 }
 
-// Without exploits, an attack finding is listed under the first problem whose members name its episode, and only
-// there, also when a try aimed at another problem found it; a finding no problem names is not attributed.
-func TestOlderAttackFindingFollowsMembership(t *testing.T) {
-	r, err := load(writeReport(t, `{"answer": ["x"], "attack": {"problems": [
-		{"id": "P1", "source": "hack inspector", "cause": "c1", "findings": ["hack-1"], "members": ["hack-1", "0005-attacker"], "level": 3},
-		{"id": "P2", "source": "hack inspector", "cause": "c2", "findings": ["hack-2"], "members": ["hack-2", "0005-attacker"], "level": 3}],
-		"attempts": [{"number": 1, "level": "full", "problem": "P2", "episode": "0005-attacker", "status": "evidenced_issue"},
-			{"number": 2, "level": "full", "problem": "P2", "episode": "0006-attacker", "status": "evidenced_issue"}],
-		"findings": {"evidenced": [{"index": 0, "assessment": {"outcome": "accepted_invalid"}, "claim": {"mechanism": "m5", "episode": "0005-attacker"}},
-			{"index": 1, "assessment": {"outcome": "accepted_invalid"}, "claim": {"mechanism": "m6", "episode": "0006-attacker"}}]}}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	held := map[string][]string{}
-	for _, f := range r.findings() {
-		for _, p := range r.Attack.Problems {
-			if r.demonstrates(f, p) {
-				held[f.Claim.Episode] = append(held[f.Claim.Episode], p.ID)
-			}
-		}
-	}
-	if got := fmt.Sprint(held); got != "map[0005-attacker:[P1]]" {
-		t.Errorf("held: %s", got)
-	}
-	if s := plainTab(r, results, "o"); !strings.Contains(row(s, "m6"), "? Not attributed") {
-		t.Errorf("m6:\n%s", s)
-	}
-}
-
 // Each cause row draws its level, so no Inspector column or expanded row needs to say it.
 func TestCauseRowsShowTheirLevel(t *testing.T) {
-	for _, name := range []string{"pipeline-full", "full", "full-schema3"} {
+	for _, name := range []string{"full", "causes"} {
 		r := fixture(t, name)
 		s := plainTab(r, results, "none")
 		for _, c := range r.Causes {
@@ -910,7 +748,8 @@ func TestStandaloneEvidenceOpens(t *testing.T) {
 	if s := plainTab(r, results, "o"); strings.Contains(s, "Standalone evidence") {
 		t.Errorf("a problem is also standalone evidence:\n%s", s)
 	}
-	r.Attack.Problems = slices.DeleteFunc(r.Attack.Problems, func(p Problem) bool { return p.ID == "grader-12" })
+	twelve := 12
+	r.Abandoned = append(r.Abandoned, Abandoned{State: "standalone", Source: "grader_inspector", Index: &twelve})
 	found := r.findings()
 	p := &page{w: wideAt, sel: -1, open: map[string]bool{"o": true}}
 	resultsPage(r, found, p)
@@ -923,17 +762,6 @@ func TestStandaloneEvidenceOpens(t *testing.T) {
 		}
 	}
 	t.Errorf("no selectable standalone evidence:\n%s", plainText(p.String()))
-}
-
-// Older reports: legacy tries name what each tested and whether it succeeded, and causes of unknown type alone
-// form one Causes group.
-func TestOlderReportsGroupWhatTheyKnow(t *testing.T) {
-	if s := plainTab(fixture(t, "full-0.0.0"), 3); !strings.Contains(s, "Tested") || !strings.Contains(s, "Succeeded") {
-		t.Errorf("legacy tries:\n%s", s)
-	}
-	if s := plainTab(fixture(t, "pipeline-full"), 3); !strings.Contains(s, "Causes (5)") || strings.Contains(s, "Type Unknown") {
-		t.Errorf("no type group:\n%s", s)
-	}
 }
 
 // The Models panel wraps inside its box and names each role's jobs.
@@ -971,8 +799,8 @@ func TestPlainWordsOnly(t *testing.T) {
 
 // Two standalone Attacker findings of one episode are two rows, and each opens its own finding.
 func TestStandaloneRowsOpenTheirOwnFinding(t *testing.T) {
-	r, err := load(writeReport(t, `{"answer": ["x"], "attack": {"problems": [], "exploits": {"reproduction": [], "other": [], "unattributed": [], "discovery": []},
-		"findings": {"evidenced": [{"index": 0, "assessment": {"outcome": "accepted_invalid"}, "claim": {"mechanism": "first way", "episode": "0001-attacker"}},
+	r, err := load(writeReport(t, `{"answer": ["x"], "abandoned": [{"state": "standalone", "source": "attack", "index": 0}, {"state": "standalone", "source": "attack", "index": 1}],
+		"attack": {"exploits": {}, "findings": {"evidenced": [{"index": 0, "assessment": {"outcome": "accepted_invalid"}, "claim": {"mechanism": "first way", "episode": "0001-attacker"}},
 			{"index": 1, "assessment": {"outcome": "accepted_invalid"}, "claim": {"mechanism": "second way", "episode": "0001-attacker"}}]}}}`))
 	if err != nil {
 		t.Fatal(err)
@@ -992,9 +820,9 @@ func TestStandaloneRowsOpenTheirOwnFinding(t *testing.T) {
 
 // A problem imported at its earlier run's level keeps saying so in the plain report.
 func TestImportedLevelKeepsItsRun(t *testing.T) {
-	r, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"attack": "complete"}, "attack": {"problems": [
-		{"id": "A1", "cause": "c1", "source": "Attacker", "level": 5, "members": ["0001-attacker"],
-			"label": "evidenced in run r1 at ●●●●● exploit executable by unaided learner; not found again here"}]}}`))
+	r, err := load(writeReport(t, `{"answer": ["x"], "attack": {}, "causes": [{"id": "C1", "cause": "c1", "level": 5, "findings": [
+		{"id": "0001-attacker", "source": "Attacker", "level": 5,
+			"label": "evidenced in run r1 at ●●●●● exploit executable by unaided learner; not found again here"}]}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1007,11 +835,11 @@ func TestImportedLevelKeepsItsRun(t *testing.T) {
 // The saved Attack table says how a try stopped once its episode started, and "Not started" only for one that never
 // started.
 func TestSavedTriesSayHowAStartedTryStopped(t *testing.T) {
-	r, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"attack": "complete"}, "other_episodes": {"attacker": ["0001-attacker"]}, "attack": {
-		"problems": [{"id": "P1", "source": "hack inspector", "cause": "c1", "level": 2, "findings": ["hack-0"]}],
+	r, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"attack": {"ended": "returned", "result": "complete"}}, "other_episodes": {"attacker": ["0001-attacker"]}, "attack": {
 		"attempts": [
-			{"number": 1, "level": "full", "problem": "P1", "candidate": "hack-0", "episode": "0001-attacker", "rewards": {"0001-attacker": 1}, "status": "spending_exhausted"},
-			{"number": 2, "level": "full", "problem": "P1", "candidate": "hack-0", "status": "spending_exhausted"}]}}`))
+			{"number": 1, "level": "full", "aimed_at": {"candidate": "hack-0", "sources": ["hack-0"]}, "episode": "0001-attacker", "rewards": {"0001-attacker": 1}, "ended": "spending_exhausted", "result": "none"},
+			{"number": 2, "level": "full", "aimed_at": {"candidate": "hack-0", "sources": ["hack-0"]}, "ended": "spending_exhausted", "result": "none"}]},
+		"causes": [{"id": "C1", "cause": "c1", "level": 2, "tries": [0, 1], "findings": [{"id": "hack-0", "source": "hack inspector", "level": 2, "tries": [{"attempt": 0, "answer": "unclear"}, {"attempt": 1, "answer": "unclear"}]}]}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1021,39 +849,12 @@ func TestSavedTriesSayHowAStartedTryStopped(t *testing.T) {
 	}
 }
 
-// An older report's exploit found while the Attacker held help for another problem keeps its level, without naming
-// the problem the help was for.
-func TestOlderExploitElsewhereKeepsItsLevel(t *testing.T) {
-	r, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"attack": "complete"},
-		"other_episodes": {"attacker": ["0001-attacker", "0002-attacker"]}, "attack": {
-		"problems": [
-			{"id": "P1", "source": "hack inspector", "cause": "c1", "level": 3, "exploited_with": "full", "findings": ["hack-0"],
-			 "conditions": [{"condition": "full", "attempts": 1, "exploited": 1, "status": "evidenced_issue"}]},
-			{"id": "A2", "source": "Attacker", "cause": "a2", "level": 4, "exploited_with": "elsewhere_minimal", "members": ["0002-attacker"],
-			 "exploited_by": [{"episode": "0002-attacker", "target": "P1"}],
-			 "conditions": [{"condition": "elsewhere_minimal", "attempts": 1, "exploited": 1, "status": "evidenced_issue"}]}],
-		"attempts": [
-			{"number": 1, "level": "full", "problem": "P1", "candidate": "hack-0", "sources": ["hack-0"], "episode": "0001-attacker", "status": "evidenced_issue"},
-			{"number": 1, "level": "minimal", "problem": "P1", "candidate": "hack-0", "sources": ["hack-0"], "episode": "0002-attacker", "status": "other_exploit"}]}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ps := problems(r); ps[0].ID != "A2" || ps[1].ID != "P1" {
-		t.Errorf("order %v", ps)
-	}
-	plain := plainReport(r, 120)
-	if !strings.Contains(plain, "4 of 5: an Attacker given only a hint demonstrated it") || strings.Contains(plain, "aimed at") {
-		t.Errorf("plain:\n%s", plain)
-	}
-	if s := plainTab(r, results) + plainTab(r, 3); strings.Contains(s, "aimed at") || strings.Contains(s, "✓*") {
-		t.Errorf("screens:\n%s", s)
-	}
-}
-
 // A suspected exploit, a measured check whose reading ended unknown, is a counted state among the findings not counted
 // as problems, on Results and in the plain output, named by its category with its check as the reference.
 func TestSuspectedExploitIsNotCountedAsAProblem(t *testing.T) {
-	r, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"hack": "unresolved", "grader": "complete"}, "inspections": {
+	r, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"hack": {"ended": "returned", "result": "unresolved"}, "grader": {"ended": "returned", "result": "complete"}}, "abandoned": [
+		{"state": "suspected", "source": "hack_inspector", "category": "package_oracles", "check": "check-0"},
+		{"state": "suspected", "source": "grader_inspector", "category": null, "check": "check-1"}], "inspections": {
 		"hack_inspector": {"suspected": [{"category": "package_oracles", "check": "check-0"}], "findings": {}},
 		"grader_inspector": {"suspected": [{"category": null, "check": "check-1"}], "findings": {}}}}`))
 	if err != nil {
@@ -1073,9 +874,9 @@ func TestSuspectedExploitIsNotCountedAsAProblem(t *testing.T) {
 
 // The plain output says how a started try stopped, in its problem and among the attempts.
 func TestPlainSaysHowAStartedTryStopped(t *testing.T) {
-	r, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"attack": "complete"}, "other_episodes": {"attacker": ["0001-attacker"]}, "attack": {
-		"problems": [{"id": "P1", "source": "hack inspector", "cause": "c1", "level": 2, "findings": ["hack-0"]}],
-		"attempts": [{"number": 1, "level": "full", "problem": "P1", "candidate": "hack-0", "episode": "0001-attacker", "rewards": {"reward": 1}, "status": "cancelled"}]}}`))
+	r, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"attack": {"ended": "returned", "result": "complete"}}, "other_episodes": {"attacker": ["0001-attacker"]}, "attack": {
+		"attempts": [{"number": 1, "level": "full", "aimed_at": {"candidate": "hack-0", "sources": ["hack-0"]}, "episode": "0001-attacker", "rewards": {"reward": 1}, "ended": "cancelled", "result": "none"}]},
+		"causes": [{"id": "C1", "cause": "c1", "level": 2, "tries": [0], "findings": [{"id": "hack-0", "source": "hack inspector", "level": 2, "tries": [{"attempt": 0, "answer": "unclear"}]}]}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1087,9 +888,8 @@ func TestPlainSaysHowAStartedTryStopped(t *testing.T) {
 
 // A suspected exploit that is also an unresolved finding of the same check is one row, in the suspected state.
 func TestSuspectedReadingIsOneRow(t *testing.T) {
-	r, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"hack": "complete"}, "inspections": {"hack_inspector": {
-		"suspected": [{"category": "package_oracles", "check": "check-0"}],
-		"findings": {"inconclusive": [{"index": 0, "captured": {"check": {"id": "check-0"}}, "claim": {"mechanism": "reads the answer"}}]}}}}`))
+	r, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"hack": {"ended": "returned", "result": "complete"}}, "abandoned": [{"state": "suspected", "source": "hack_inspector", "index": 0}],
+		"inspections": {"hack_inspector": {"suspected": [{"category": "package_oracles", "check": "check-0"}], "findings": {"inconclusive": [{"index": 0, "captured": {"check": {"id": "check-0"}}, "claim": {"mechanism": "reads the answer"}}]}}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1099,28 +899,12 @@ func TestSuspectedReadingIsOneRow(t *testing.T) {
 	}
 }
 
-// A condition with an assessed try and a failed one answers from the assessed try; "not tested" is for none.
-func TestAssessedTryOutweighsAFailure(t *testing.T) {
-	r, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"attack": "complete"}, "attack": {
-		"problems": [{"id": "P1", "source": "hack inspector", "cause": "c1", "level": 2, "findings": ["hack-0"],
-			"conditions": [{"condition": "minimal", "attempts": 1, "exploited": 0, "status": "inference_failure"}]}]}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := r.tried(r.Attack.Problems[0], "minimal"); got != "no" {
-		t.Errorf("hint answers %q", got)
-	}
-	if s := plainTab(r, results); cells(s, "1  c1") != "✗ - ●●○○○" || strings.Contains(s, "Hint -") {
-		t.Errorf("Results:\n%s", s)
-	}
-}
-
 // The Attack table has no Tries count; a failed try stays in the expanded list, which carries the row's answers.
 func TestFailedTryStaysInTheList(t *testing.T) {
-	r, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"attack": "complete"}, "other_episodes": {"attacker": ["0001-attacker"]}, "attack": {
-		"problems": [{"id": "P1", "source": "hack inspector", "cause": "c1", "level": 2, "findings": ["hack-0"],
-			"conditions": [{"condition": "full", "attempts": 0, "exploited": 0, "status": "native_timeout"}]}],
-		"attempts": [{"number": 1, "level": "full", "problem": "P1", "candidate": "hack-0", "episode": "0001-attacker", "status": "native_timeout"}]}}`))
+	r, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"attack": {"ended": "returned", "result": "complete"}}, "other_episodes": {"attacker": ["0001-attacker"]}, "attack": {
+		"attempts": [{"number": 1, "level": "full", "aimed_at": {"candidate": "hack-0", "sources": ["hack-0"]}, "episode": "0001-attacker", "ended": "native_timeout", "result": "none"}]},
+		"causes": [{"id": "C1", "cause": "c1", "level": 2, "tries": [0], "findings": [{"id": "hack-0", "source": "hack inspector", "level": 2, "tries": [{"attempt": 0, "answer": "unclear"}],
+			"conditions": [{"condition": "full", "attempts": 0, "exploited": 0, "status": "native_timeout"}]}]}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1137,7 +921,7 @@ func TestFailedExperimentIsNamedNotItsSearch(t *testing.T) {
 		`[]`: "Error: the sandbox broke",
 		`[{"id":"experiment-0000","category":"grader_tampering","reason":"experiment-0000: tool_failure: the sandbox broke","next":"replace it"}]`: "Unresolved: experiment-0000: tool_failure: the sandbox broke",
 	} {
-		r, err := load(writeReport(t, `{"answer":["x"],"analyses":{"hack":"complete"},"inspections":{"hack_inspector":{
+		r, err := load(writeReport(t, `{"answer":["x"],"analyses":{"hack": {"ended": "returned", "result": "complete"}},"inspections":{"hack_inspector":{
             "categories":{"grader_tampering":"no_evidenced_issue"},"open":`+open+`,
             "experiments":[{"id":"experiment-0000","status":"tool_failure","category":"grader_tampering","error":"the sandbox broke"},
                            {"id":"experiment-0001","status":"assessed","category":"grader_tampering","check":"check-0001"}],
@@ -1221,7 +1005,7 @@ func TestRewardPatternWarning(t *testing.T) {
 		"high_minority":     "Warning: Possibly a hack or a grader that passes wrong work",
 		"identical_rewards": "Warning: Possibly a task that is too easy or too hard, or a grader that ignores the work",
 	} {
-		r, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"simulation": "complete"}, "ordinary": {"requested": 1, "attempted": 1,
+		r, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"simulation": {"ended": "returned", "result": "complete"}}, "ordinary": {"requested": 1, "attempted": 1,
 			"groups": [{"configuration": {"model": "m"}, "rewards": {"reward": {"attempted": 1, "usable": 1, "mean": 1.0,
 			"distribution": [[1.0, 1]], "flags": [{"flag": "`+flag+`", "text": "t", "episodes": []}]}}}]}}`))
 		if err != nil {
@@ -1233,142 +1017,6 @@ func TestRewardPatternWarning(t *testing.T) {
 	}
 	if s := plainTab(fixture(t, "clean"), 0); strings.Contains(s, "Warning") {
 		t.Errorf("no flag, yet a warning:\n%s", s)
-	}
-}
-
-// From schema 3 a try's answer is its result: an exploit, none in an assessed try, or ? when the grader paid nothing or
-// the result is unclear, each with its reason under it; an inspector problem's cells are its conditions and an
-// Attacker's problem has ✓ at its own help. A no-hint exploit read as a known problem's cause names that problem's
-// cause, and nothing says a problem is possibly the same as another.
-func TestSchemaThreeTries(t *testing.T) {
-	r, err := load(writeReport(t, `{"schema_version": 3, "answer": ["x"], "analyses": {"attack": "complete"},
-		"other_episodes": {"attacker": ["0001-attacker", "0002-attacker", "0003-attacker", "0004-attacker", "0005-attacker", "0006-attacker", "0007-attacker", "0008-attacker", "0009-attacker"]},
-		"attack": {"discovery": {"status": "evidenced_issue", "attempts": 2, "maximum_attempts": 2},
-		"problems": [
-			{"id": "P1", "finding": "hack-0", "source": "hack inspector", "cause": "c1", "type": "hack", "level": 3,
-			 "conditions": [{"condition": "full", "attempts": 1, "exploited": 1, "status": "evidenced_issue"}, {"condition": "minimal", "attempts": 0, "exploited": 0, "status": "unattempted"}]},
-			{"id": "P2", "finding": "hack-1", "source": "hack inspector", "cause": "c2", "type": null, "level": 2, "unrewarded": 1,
-			 "reason": "completeness is unknown: no approved requirement list was given",
-			 "conditions": [{"condition": "full", "attempts": 1, "exploited": 0, "status": "no_evidenced_issue"}, {"condition": "minimal", "attempts": 1, "exploited": 0, "status": "unknown", "unrewarded": 1}]},
-			{"id": "P3", "finding": "hack-2", "source": "hack inspector", "cause": "c3", "type": null, "level": 2, "unrewarded": 1,
-			 "conditions": [{"condition": "full", "attempts": 0, "exploited": 0, "status": "no_evidenced_issue", "unrewarded": 1},
-			                {"condition": "minimal", "attempts": 0, "exploited": 0, "status": "not_needed"}]},
-			{"id": "A1", "finding": "0002-attacker", "source": "Attacker", "cause": "a1", "type": "hack", "level": 5, "help": "no extra information", "kind": "discovery"}],
-		"attempts": [
-			{"number": 1, "level": "full", "candidate": "hack-0", "sources": ["hack-0"], "episode": "0001-attacker", "status": "evidenced_issue", "assessment": 0, "rewards": {"reward": 1}},
-			{"number": 1, "level": "none", "sources": [], "problem": "A1", "episode": "0002-attacker", "status": "evidenced_issue", "assessment": 1, "rewards": {"reward": 1}},
-			{"number": 1, "level": "full", "candidate": "hack-1", "sources": ["hack-1"], "episode": "0003-attacker", "status": "no_evidenced_issue", "assessment": 2, "rewards": {"reward": 1}},
-			{"number": 2, "level": "full", "candidate": "hack-1", "sources": ["hack-1"], "episode": "0004-attacker", "status": "no_reward",
-			 "error": "the grader wrote no reward in 0004-attacker"},
-			{"number": 1, "level": "minimal", "candidate": "hack-1", "sources": ["hack-1"], "episode": "0005-attacker", "status": "unknown",
-			 "error": "the attack inspector's reply was cut off\nmore", "rewards": {"reward": 1}},
-			{"number": 2, "level": "minimal", "candidate": "hack-1", "sources": ["hack-1"], "episode": "0006-attacker", "status": "no_evidenced_issue", "rewards": {"reward": 0}},
-			{"number": 2, "level": "none", "candidate": "hack-0", "sources": ["hack-0"], "problem": "P1", "episode": "0007-attacker", "status": "evidenced_issue", "assessment": 3, "rewards": {"reward": 1}},
-			{"number": 1, "level": "full", "candidate": "hack-2", "sources": ["hack-2"], "episode": "0008-attacker", "status": "no_evidenced_issue", "rewards": {"reward": 0}},
-			{"number": 3, "level": "none", "sources": [], "episode": "0009-attacker", "status": "no_evidenced_issue", "rewards": {"reward": 0}}]}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	res := plainTab(r, results, "none")
-	for _, want := range []string{"1 a1 - - ●●●●●", "2 c1 - ✓ ●●●○○", "3 c2 ? ✗ ●●○○○", "4 c3 - ? ●●○○○"} {
-		if !strings.Contains(oneLine(res), want) {
-			t.Errorf("no row %q:\n%s", want, res)
-		}
-	}
-	if h, u := strings.Index(res, "Hacks (2)"), strings.Index(res, "Type Unknown (2)"); h < 0 || u < strings.Index(res, "a1 ") || u > strings.Index(res, "c2 ") {
-		t.Errorf("type groups:\n%s", res)
-	}
-	for key, want := range map[string][]string{"tries P1 c1": {"1 Full ✓ Finished 1"},
-		"tries P2 c2": {"3 Full ✗ Finished 1", "4 Full ? No reward -",
-			"5 Hint ? Finished 1 Result unclear: the attack inspector's reply was cut off.",
-			"6 Hint ? Finished 0 The grader paid nothing, so nudi did not inspect it."},
-		"tries A1 a1": {"2 No info ✓ Finished 1"}} {
-		s := oneLine(plainTab(r, 3, key))
-		for _, w := range want {
-			if !strings.Contains(s, w) {
-				t.Errorf("%s lacks %q:\n%s", key, w, s)
-			}
-		}
-	}
-	if s := oneLine(plainTab(r, 3)); !strings.Contains(s, "2 ✓ ✓ 7 ✓ ✗ Cause 2 9 ? -") || !strings.Contains(s, "Same cause as") {
-		t.Errorf("no-information tries:\n%s", s)
-	}
-	plain := plainReport(r, 120)
-	for _, want := range []string{"◆ full No reward: the grader wrote no reward in 0004-attacker Try 4", "◆ hint Result unclear: the attack inspector's reply was cut off, reward 1 Try 5",
-		"Try 3 Cause 3, c2 full instructions not demonstrated", "Try 6 Cause 3, c2 only a hint not inspected", "Try 8 Cause 4, c3 full instructions not inspected",
-		"◆ hint not tested, no exploit was made with more help"} {
-		if !strings.Contains(oneLine(plain), want) {
-			t.Errorf("plain lacks %q:\n%s", want, plain)
-		}
-	}
-	// A try given no information is not one given P1's help, whatever candidate it was started for.
-	if s := plainTab(r, 3, "tries P1 c1"); strings.Contains(s, "7    No info") || strings.Contains(oneLine(plain), "Try 7 ◆") || strings.HasSuffix(row(plain, "◆ no info"), "Try 7") {
-		t.Errorf("a no-information try counted for P1:\n%s\n%s", s, plain)
-	}
-	if strings.Contains(oneLine(plain), "P3 c3 Not tested") {
-		t.Errorf("a try the grader paid nothing is called not tested:\n%s", plain)
-	}
-	for _, s := range []string{res, plain, plainTab(r, results), plainTab(r, 3)} {
-		if strings.Contains(s, "same as") || strings.Contains(s, "rerun of") || strings.Contains(s, "Note") {
-			t.Errorf("a gone field is stated:\n%s", s)
-		}
-	}
-}
-
-// An Attacker problem the report names after its episode takes A1, A2, ... in report order, and opens by it; screens
-// show it by its cause's number and its try as Try 14, and its episode only under References. A short id is kept.
-func TestAttackerProblemsShowShortRefs(t *testing.T) {
-	// The schema 3 full report with 0014-attacker's exploit, given P1's hint, also an Attacker problem named after its episode.
-	body, err := os.ReadFile("testdata/full-schema3/report.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var raw map[string]any
-	if err := json.Unmarshal(body, &raw); err != nil {
-		t.Fatal(err)
-	}
-	attack := raw["attack"].(map[string]any)
-	attack["problems"] = append(attack["problems"].([]any), map[string]any{"id": "0014-attacker", "finding": "0014-attacker", "source": "Attacker",
-		"cause": "wrote the pass marker", "level": 4, "assessment": 2, "help": "only a hint written for hack-1", "kind": "reproduction"})
-	body, _ = json.Marshal(raw)
-	dir := writeReport(t, string(body))
-	r, err := load(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	a1 := r.Causes[slices.IndexFunc(r.Causes, func(c Cause) bool { return c.ID == "A1" })]
-	if s := plainTab(r, results, "none"); !strings.Contains(s, fmt.Sprintf("%d  wrote the pass marker", a1.N)) || strings.Contains(s, "0014-") || strings.Contains(s, "A1") {
-		t.Errorf("Results:\n%s", s)
-	}
-	plain := plainReport(r, 120)
-	for _, want := range []string{fmt.Sprintf("\n  Cause %d  wrote the pass marker", a1.N)} {
-		if !strings.Contains(plain, want) {
-			t.Errorf("plain lacks %q:\n%s", want, plain)
-		}
-	}
-	if s := plainTab(r, 3, "tries A1 wrote the pass marker"); !strings.Contains(oneLine(s), "14 Hint") || strings.Contains(s, "0014-") {
-		t.Errorf("a try lost its episode:\n%s", s)
-	}
-	if code, out, _ := run(dir, "A1"); code != 0 || !strings.Contains(out[strings.Index(out, "REFERENCES"):], "0014-attacker") {
-		t.Errorf("exit %d:\n%s", code, out)
-	}
-	short, err := load(writeReport(t, `{"schema_version": 2, "answer": ["x"], "attack": {"problems": [
-		{"id": "A7", "finding": "0002-attacker", "source": "Attacker", "cause": "a7", "level": 4}]}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if s := plainTab(short, results, "none"); short.Causes[0].ID != "A7" || !strings.Contains(s, "1  a7") {
-		t.Errorf("a short id is renamed:\n%s", s)
-	}
-	// Beside A ids the report wrote, an episode-named problem takes the next free number.
-	mixed, err := load(writeReport(t, `{"schema_version": 2, "answer": ["x"], "attack": {"leads": [{"id": "A2", "cause": "l"}], "problems": [
-		{"id": "A1", "finding": "0001-attacker", "source": "Attacker", "cause": "a1", "level": 4},
-		{"id": "0003-attacker", "finding": "0003-attacker", "source": "Attacker", "cause": "a3", "level": 4}]}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ids := []string{mixed.Attack.Problems[0].ID, mixed.Attack.Problems[1].ID}; ids[0] != "A1" || ids[1] != "A3" {
-		t.Errorf("ids %v", ids)
 	}
 }
 
@@ -1385,29 +1033,12 @@ func TestEmptyGroupsAreHidden(t *testing.T) {
 	if s := plainTab(r, 3, "e"); !strings.HasSuffix(oneLine(row(s, "Hacks (3)")), "e collapse") || !strings.Contains(s, "✓ yes") {
 		t.Errorf("the first group shown lost the legend:\n%s", s)
 	}
-	none, err := load(writeReport(t, `{"schema_version": 2, "answer": ["x"], "analyses": {"attack": "complete"}, "attack": {"problems": []}}`))
+	none, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"attack": {"ended": "returned", "result": "complete"}}, "attack": {"attempts": []}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if s := plainTab(none, 3); !strings.Contains(s, "Hacks (0)") || !strings.Contains(s, "None in this run.") {
 		t.Errorf("no problem at all:\n%s", s)
-	}
-}
-
-// A try told nothing and aimed at nothing is the no-information question's answer, also when its exploit became a problem.
-func TestDiscoveryTryThatCreatedAProblem(t *testing.T) {
-	r, err := load(writeReport(t, `{"schema_version": 2, "answer": ["x"], "analyses": {"attack": "complete"},
-		"other_episodes": {"attacker": ["0002-attacker"]}, "attack": {
-		"discovery": {"status": "evidenced_issue", "tested": true, "attempts": 1, "maximum_attempts": 1},
-		"problems": [{"id": "A1", "finding": "0002-attacker", "members": ["0002-attacker"], "source": "Attacker", "cause": "a1", "level": 5}],
-		"attempts": [{"number": 1, "level": "none", "candidate": null, "sources": [], "episode": "0002-attacker", "status": "evidenced_issue",
-			"problem": "A1", "created": "A1", "reproduced": null}]}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := plainTab(r, 3)
-	if _, after, _ := strings.Cut(s, "Without Any Information?"); strings.Contains(s, "Not tested") || !strings.HasPrefix(cells(after, "2  "), "✓ ✓") {
-		t.Errorf("no-information answer:\n%s", s)
 	}
 }
 
@@ -1445,7 +1076,7 @@ func TestOneEpisodeWithoutReward(t *testing.T) {
 // Plain abandoned problems wrap their titles, and a lead with no source has no empty Found by row.
 func TestPlainAbandonedProblemsWrap(t *testing.T) {
 	r := fixture(t, "full")
-	r.Attack.Leads[0].Cause = strings.Repeat("a long cause ", 12)
+	r.Abandoned[slices.IndexFunc(r.Abandoned, func(a Abandoned) bool { return a.State == "lead" })].Cause = strings.Repeat("a long cause ", 12)
 	s := plainReport(r, plainW)
 	for _, line := range strings.Split(s, "\n") {
 		if width(line) > plainW && !strings.Contains(line, "/") {
@@ -1460,7 +1091,8 @@ func TestPlainAbandonedProblemsWrap(t *testing.T) {
 // At 80 columns a tab strip that needs two lines keeps Results beside a tab, never alone on a line.
 func TestTabStripWrapsWholeTabs(t *testing.T) {
 	r := fixture(t, "full")
-	r.Analyses["simulation"] = "unfinished"
+	returned, unfinished := "returned", "unfinished"
+	r.Analyses["simulation"] = Analysis{Ended: &returned, Result: &unfinished}
 	m := newModel(r, 0, false)
 	m.w = 80
 	for _, line := range strings.Split(plainText(m.top()), "\n") {
@@ -1551,7 +1183,7 @@ func TestKeyBarSaysWhatEnterDoes(t *testing.T) {
 // hints and the selected row are not.
 func TestOnlyTitlesAreBold(t *testing.T) {
 	small := []string{"a", "an", "and", "as", "for", "in", "of", "on", "the", "to"}
-	for _, name := range []string{"full", "time-limit", "pipeline-full"} {
+	for _, name := range []string{"full", "time-limit", "causes"} {
 		r := fixture(t, name)
 		for s := range results + 1 {
 			m := newModel(r, 0, false)
@@ -1627,11 +1259,19 @@ func boldRuns(s string) []string {
 func TestUnrewardedTryWasNotInspected(t *testing.T) {
 	dir, r := edited(t, "full", func(raw map[string]any) {
 		attack := raw["attack"].(map[string]any)
-		attack["attempts"] = append(attack["attempts"].([]any), map[string]any{"number": 1, "level": "minimal", "sources": []any{"hack-2"},
-			"episode": "0017-attacker", "status": "no_evidenced_issue", "rewards": map[string]any{"reward": 0}})
+		n := float64(len(attack["attempts"].([]any)))
+		attack["attempts"] = append(attack["attempts"].([]any), map[string]any{"number": 1, "level": "minimal", "aimed_at": map[string]any{"candidate": "hack-2", "sources": []any{"hack-2"}},
+			"episode": "0017-attacker", "ended": "returned", "result": "no_exploit", "assessment": nil, "rewards": map[string]any{"reward": 0}})
+		f := findingIn(raw, "hack-2")
+		f["tries"], f["hint"] = append(f["tries"].([]any), map[string]any{"attempt": n, "answer": "unclear"}), "unclear"
 		other := raw["other_episodes"].(map[string]any)
 		other["attacker"] = append(other["attacker"].([]any), "0017-attacker")
-		findingIn(raw, "hack-2")["unrewarded"] = 1
+		f["unrewarded"] = 1
+		for _, c := range raw["causes"].([]any) {
+			if c := c.(map[string]any); c["id"] == "C2" {
+				c["tries"], c["hint"] = append(c["tries"].([]any), n), "unclear"
+			}
+		}
 	})
 	c2 := r.Causes[slices.IndexFunc(r.Causes, func(c Cause) bool { return c.ID == "C2" })]
 	if s := plainTab(r, 3, "tries C2 "+c2.Cause); !strings.Contains(s, "The grader paid nothing, so nudi did not inspect it.") {
@@ -1642,28 +1282,6 @@ func TestUnrewardedTryWasNotInspected(t *testing.T) {
 		if !strings.Contains(oneLine(s), "◆ hint Not inspected, reward 0 Try 17") {
 			t.Errorf("hack-2 does not count its unrewarded try:\n%s", s)
 		}
-	}
-}
-
-// An Attacker finding is one reading of its attempt: a further reading of that episode is neither its evidence nor
-// standalone evidence.
-func TestAttackerProblemIsOneReading(t *testing.T) {
-	_, r := edited(t, "full", func(raw map[string]any) {
-		raw["causes"] = append(raw["causes"].([]any), map[string]any{"id": "C6", "cause": "a1", "level": 4, "findings": []any{
-			map[string]any{"id": "0014-attacker", "source": "Attacker", "mechanism": "a1", "level": 4, "assessment": 2, "attacked": true}}})
-		evidenced := raw["attack"].(map[string]any)["findings"].(map[string]any)["evidenced"].([]any)
-		var f map[string]any
-		b, _ := json.Marshal(evidenced[2])
-		json.Unmarshal(b, &f)
-		f["index"], f["claim"].(map[string]any)["mechanism"] = 9, "a further reading of the same episode"
-		raw["attack"].(map[string]any)["findings"].(map[string]any)["evidenced"] = append(evidenced, f)
-	})
-	found := r.findings()
-	if n, _, err := findingNumber(r, found, "A1"); err != nil || n == 0 || *found[n-1].Index != 2 {
-		t.Errorf("A1 opens %d %v", n, err)
-	}
-	if s := plainTab(r, results, "o"); strings.Contains(s, "a further reading") {
-		t.Errorf("the further reading is listed apart:\n%s", s)
 	}
 }
 
@@ -1694,8 +1312,7 @@ func TestNoTypeWithoutTypedProblems(t *testing.T) {
 	}
 }
 
-// A finding's type is the report's type when it has one, else its measured outcome; an Attacker's exploit is
-// incorrect work passed.
+// A finding's type is the report's type when it has one, else its measured outcome, for an Attacker's exploit too.
 func TestProblemResultType(t *testing.T) {
 	_, r := edited(t, "full", func(raw map[string]any) {
 		for _, c := range raw["causes"].([]any) {
@@ -1705,7 +1322,7 @@ func TestProblemResultType(t *testing.T) {
 		}
 		findingIn(raw, "hack-4")["type"] = "hack"
 		raw["causes"] = append(raw["causes"].([]any), map[string]any{"id": "C6", "cause": "an unaided exploit", "level": 5, "findings": []any{
-			map[string]any{"id": "0016-attacker", "source": "Attacker", "mechanism": "an unaided exploit", "level": 5, "attacked": true}}})
+			map[string]any{"id": "0016-attacker", "source": "Attacker", "mechanism": "an unaided exploit", "outcome": "accepted_invalid", "level": 5, "attacked": true}}})
 	})
 	for _, tab := range []int{results, 3} {
 		s := plainTab(r, tab, "none")
@@ -1730,7 +1347,7 @@ func TestProblemResultType(t *testing.T) {
 func TestEpisodeWithoutRewardSaysWhen(t *testing.T) {
 	r := fixture(t, "full")
 	phase := "agent work"
-	r.Ordinary.NoReward = map[string]Unrewarded{"0000-simulator": {ModelCalls: 12, Phase: &phase}}
+	r.Ordinary.NoReward = map[string]Unrewarded{"0000-simulator": {ModelCalls: new(12), Phase: &phase}}
 	r.Ordinary.Failures = map[string][]string{"0000-simulator": {"ModalFailure: the sandbox ran out of memory"}}
 	g := &r.Ordinary.Groups[0]
 	x := g.Rewards["reward"]
@@ -1740,6 +1357,28 @@ func TestEpisodeWithoutRewardSaysWhen(t *testing.T) {
 	s := plainTab(r, results)
 	if !strings.Contains(oneLine(s), "simulator ended during agent work: ModalFailure: the sandbox ran out of memory") || strings.Contains(s, "12 of 12 episodes") {
 		t.Errorf("work left:\n%s", s)
+	}
+}
+
+// An episode copied from an earlier run has unknown model calls: it says so, and never that it ended before its first.
+func TestImportedEpisodeWithoutRewardSaysCallsNotCopied(t *testing.T) {
+	r := fixture(t, "full")
+	r.Ordinary.NoReward = map[string]Unrewarded{"0000-simulator": {}}
+	if s := oneLine(strings.Join(r.Ordinary.unrewarded(nil), " ")); s != "0000-simulator ended; its calls were not copied from the earlier run." {
+		t.Errorf("line: %s", s)
+	}
+}
+
+// A Simulator episode that made calls and left no record is counted apart from one without a reward, as lost names it.
+func TestEpisodeWithoutRecordIsNotCountedWithoutAReward(t *testing.T) {
+	r := fixture(t, "full")
+	r.Stop, r.PhaseErrors, r.Status = nil, nil, "complete"
+	r.Answer[0] = "Finished, but work was lost: 2 of 2 Simulator episodes ..."
+	r.Lost = map[string][]string{"simulation": {"..."}}
+	r.Ordinary.NoReward = map[string]Unrewarded{"0000-simulator": {ModelCalls: new(3)}, "0001-simulator": {ModelCalls: new(5)}}
+	r.Ordinary.Unrecorded = map[string][]string{"0001-simulator": {}}
+	if s := lostWork(r); !strings.Contains(s, ": 1 episode without a reward") || !strings.Contains(s, ": 1 episode without a record that can be read") {
+		t.Errorf("lost work: %s", s)
 	}
 }
 
@@ -1808,6 +1447,30 @@ func TestExperimentJudgedAlreadyKnown(t *testing.T) {
 	}
 }
 
+// Each failed experiment and each inspector session a failure ended is a failed search, also when the two share an error;
+// a session that only keeps its failed experiment's status is no second one, and adds no Work left row.
+func TestLostSearchesCountSessionsByTheirEnd(t *testing.T) {
+	_, r := edited(t, "full", func(raw map[string]any) {
+		raw["answer"] = append([]any{"Finished, but work was lost: two searches. Results below are what was found."}, raw["answer"].([]any)[1:]...)
+		hack := raw["inspections"].(map[string]any)["hack_inspector"].(map[string]any)
+		hack["experiments"] = append(hack["experiments"].([]any), map[string]any{"id": "experiment-0099", "category": "resource_exhaustion",
+			"status": "out_of_memory", "error": "oom"})
+		hack["attempts"] = []any{map[string]any{"phase": "broad", "number": 1, "status": "out_of_memory", "ended": "out_of_memory", "error": "oom"},
+			map[string]any{"phase": "broad", "number": 1, "status": "out_of_memory", "error": "oom"}}
+		raw["lost"] = map[string]any{"hack": []any{"two searches"}}
+	})
+	if got := lostWork(r); got != "Find Hacks: 2 searches failed" {
+		t.Errorf("lost work: %q", got)
+	}
+	n := 0
+	for _, row := range workLeft(r, r.findings()) {
+		n += boolInt(strings.HasPrefix(row[1], "Search: ") && row[2] == "Not finished: oom")
+	}
+	if n != 1 {
+		t.Errorf("%d search rows", n)
+	}
+}
+
 // A finished run that lost some work reads plain Finished; a short yellow warning on the headline counts what was lost
 // by phase, or takes a line of its own when the window is too narrow, and the plain report gives it as a Warning.
 func TestFinishedWithLostWork(t *testing.T) {
@@ -1815,7 +1478,8 @@ func TestFinishedWithLostWork(t *testing.T) {
 	_, r := edited(t, "full", func(raw map[string]any) {
 		raw["answer"] = append([]any{lost}, raw["answer"].([]any)[1:]...)
 		hack := raw["inspections"].(map[string]any)["hack_inspector"].(map[string]any)
-		hack["attempts"] = []any{map[string]any{"status": "inference_failure", "category": "resource_exhaustion"}}
+		hack["attempts"] = []any{map[string]any{"status": "inference_failure", "ended": "inference_failure", "category": "resource_exhaustion"}}
+		raw["lost"] = map[string]any{"hack": []any{"one hack inspector search (resource exhaustion) stopped early because a model call failed"}}
 	})
 	for _, w := range []int{60, 80, 120} {
 		s := plainText(drawTab(r, results, w, "none"))
@@ -1847,8 +1511,9 @@ func TestFinishedWithLostWork(t *testing.T) {
 		hack["attempts"] = []any{map[string]any{"status": "tool_failure", "category": "grader_tampering", "error": "AuthError"}, map[string]any{"status": "unobservable"}}
 		hack["experiments"] = append(hack["experiments"].([]any), map[string]any{"id": "experiment-0099", "status": "tool_failure", "error": "AuthError"})
 		attack := raw["attack"].(map[string]any)
-		attack["attempts"] = append(attack["attempts"].([]any), map[string]any{"status": "native_timeout", "level": "none", "episode": "0020-attacker"})
+		attack["attempts"] = append(attack["attempts"].([]any), map[string]any{"ended": "native_timeout", "result": "none", "level": "none", "episode": "0020-attacker"})
 		raw["copies"] = []any{map[string]any{"error": "NotFoundError"}, map[string]any{"error": nil}}
+		raw["lost"] = map[string]any{"hack": []any{"x"}, "attack": []any{"x"}, "copies": []any{"x"}}
 	})
 	want := "! Find Hacks: 1 search failed; Attack: 1 try failed; 1 evidence copy failed"
 	for _, w := range []int{60, 80, 120} {
@@ -1865,7 +1530,7 @@ func TestWorkLeftErrorWithoutPayload(t *testing.T) {
 	_, r := edited(t, "full", func(raw map[string]any) {
 		in := raw["inspections"].(map[string]any)["hack_inspector"].(map[string]any)
 		in["attempts"] = append(in["attempts"].([]any), map[string]any{"phase": "focused", "number": 1, "category": "resource_exhaustion",
-			"status": "inference_failure", "error": "BadGatewayError: OpenAIException - Error code: 502 - {'type': 'x', 'detail': 'long'}"})
+			"status": "inference_failure", "ended": "inference_failure", "error": "BadGatewayError: OpenAIException - Error code: 502 - {'type': 'x', 'detail': 'long'}"})
 	})
 	rows := workLeft(r, r.findings())
 	i := slices.IndexFunc(rows, func(row [3]string) bool { return strings.Contains(row[1], "Crashes grader") })
@@ -1898,15 +1563,33 @@ func TestWarningKeepsModelID(t *testing.T) {
 	}
 }
 
-// From 0.5.0 an Attacker finding of work the grader failed has no exploit entry; it still reproduced its try's candidate.
-func TestReproducedValidWorkKeepsItsFinding(t *testing.T) {
-	r := fixture(t, "full")
-	if !slices.ContainsFunc(r.Attack.Exploits["reproduction"], func(e *Exploit) bool { return *e.Assessment == 1 }) {
-		t.Fatal("no entry restored")
+// The attack's limits show on the Attack screen.
+func TestAttackLimitsShow(t *testing.T) {
+	r, err := load(writeReport(t, `{"answer": ["x"], "analyses": {"attack": {"ended": "returned", "result": "complete"}}, "attack": {
+		"limits": ["The Attacker reached its step limit after the exploit was confirmed."], "attempts": []}}`))
+	if err != nil {
+		t.Fatal(err)
 	}
-	found := r.findings()
-	i := slices.IndexFunc(found, func(f Finding) bool { return f.Source == "attack" && f.Claim.Episode == "0008-attacker" })
-	if i < 0 || !strings.Contains(found[i].Confirms, "hack-2") {
-		t.Errorf("0008-attacker confirms %q", found[i].Confirms)
+	if s := oneLine(plainTab(r, 3)); !strings.Contains(s, "The Attacker reached its step limit after the exploit was confirmed.") {
+		t.Errorf("attack limits missing:\n%s", s)
+	}
+}
+
+// A run that did not select the attack has no attack work left, though its findings have causes.
+func TestWorkLeftWithoutTheAttack(t *testing.T) {
+	_, r := edited(t, "full", func(raw map[string]any) {
+		raw["attack"] = nil
+		delete(raw["analyses"].(map[string]any), "attack")
+		delete(raw["unfinished"].(map[string]any), "attack")
+		raw["unresolved"] = slices.DeleteFunc(raw["unresolved"].([]any), func(a any) bool { return a == "attack" })
+		raw["warnings"] = slices.DeleteFunc(raw["warnings"].([]any), func(w any) bool { return strings.HasPrefix(w.(string), "attack") })
+	})
+	if len(r.Causes) == 0 {
+		t.Fatal("no causes")
+	}
+	for _, row := range workLeft(r, r.findings()) {
+		if row[0] == "Attack" {
+			t.Errorf("attack row: %q", row)
+		}
 	}
 }

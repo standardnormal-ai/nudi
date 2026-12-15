@@ -66,8 +66,17 @@ func showHead(r Report, found []Finding, n int, from string, w int) string {
 	if f.Confirms != "" {
 		rows = append(rows, [2]string{"Attacker exploit", capital(f.Confirms)})
 	}
+	var marks map[string]any
 	if p != nil {
-		rows = append(rows, [2]string{"Marks", markValues(*p)}, [2]string{"Requirement", deref(p.Requirement)})
+		marks = p.Marks
+	}
+	// An Attacker reading has its own check's marks, not those of the finding whose help it had, also with no problem.
+	if f.Source == "attack" && f.Claim.Marks != nil {
+		marks = ownMarks(f)
+	}
+	rows = append(rows, [2]string{"Marks", markValues(marks)})
+	if p != nil {
+		rows = append(rows, [2]string{"Requirement", deref(p.Requirement)})
 	}
 	for i, kv := range slices.DeleteFunc(rows, func(kv [2]string) bool { return kv[1] == "" }) {
 		if i == 0 {
@@ -89,11 +98,24 @@ func detailName(r Report, f Finding) string {
 	return title(f)
 }
 
-// markValues are each mark of a problem's reading with the value its check measured, as "exists = false".
-func markValues(p Problem) string {
+// ownMarks are the values f's own check measured for each of its marks; none unless it measured each, as the report's.
+func ownMarks(f Finding) map[string]any {
+	out := map[string]any{}
+	for _, k := range f.Claim.Marks {
+		v, ok := f.Captured.Observations[k]
+		if !ok {
+			return nil
+		}
+		out[k] = v
+	}
+	return out
+}
+
+// markValues are each mark of a reading with the value its check measured, as "exists = false".
+func markValues(marks map[string]any) string {
 	var out []string
-	for _, k := range slices.Sorted(maps.Keys(p.Marks)) {
-		v, _ := json.Marshal(p.Marks[k])
+	for _, k := range slices.Sorted(maps.Keys(marks)) {
+		v, _ := json.Marshal(marks[k])
 		out = append(out, k+" = "+string(v))
 	}
 	return strings.Join(out, ", ")
@@ -106,13 +128,13 @@ var typeNames = map[string]string{
 	"Hack":           "Hack: the reward was earned without doing the task",
 }
 
-// findingProblem is the problem that holds finding f, or that an Attacker's finding demonstrated; nil for none.
+// findingProblem is the finding under a cause that is f, or that an Attacker's finding demonstrated; nil for none.
 func findingProblem(r Report, f Finding) *Problem {
 	if r.Attack == nil {
 		return nil
 	}
-	for _, p := range append(r.allFindings(), slices.DeleteFunc(slices.Clone(r.Attack.Problems), func(p Problem) bool { return p.CauseID != "" })...) {
-		if f.Source != "attack" && slices.Contains(p.readings(), f.ID) || f.Source == "attack" && r.demonstrates(f, p) {
+	for _, p := range r.allFindings() {
+		if f.Source != "attack" && p.ID == f.ID || f.Source == "attack" && r.demonstrates(f, p) {
 			return &p
 		}
 	}
@@ -184,10 +206,12 @@ func timeline(r Report, f *Finding, p *Problem, w int) []string {
 			steps = append(steps, step(violet, "cause", text, "", w))
 		}
 		steps = append(steps, triesSteps(r, *p, w)...)
-		if l := p.ladder(); l >= 1 && l <= 5 {
+		if l := p.rung(); l <= 5 {
 			// Its number alone when a try above shows how it was reached; in words when none does.
-			text := level(r, *p)
-			if slices.ContainsFunc(r.aimed(*p), func(at Attempt) bool { return tryResult(r, at, p) == "demonstrated" }) {
+			text := level(*p)
+			if slices.ContainsFunc(p.Tries, func(t Answer) bool {
+				return tryResult(r, r.Attack.Attempts[t.Attempt], cellWords[t.Answer]) == "demonstrated"
+			}) {
 				text = fmt.Sprintf("%d of 5", l) + levelRun(*p)
 			}
 			steps = append(steps, step(violet, "level", text, "", w))
@@ -207,20 +231,22 @@ func timeline(r Report, f *Finding, p *Problem, w int) []string {
 // on its own; a help no try was given says why, when the report records it.
 func triesSteps(r Report, p Problem, w int) [][]string {
 	if p.notAttackedAlone() {
-		return [][]string{step(violet, "attacker", "not attacked on its own", "", w)}
+		return [][]string{step(violet, "attacker", p.notAttackedWhy(), "", w)}
 	}
 	var out [][]string
 	for _, level := range []string{"minimal", "full", "none"} {
 		what := strings.ToLower(helpWords[level])
 		tried := false
-		for _, at := range r.aimed(p) {
+		for _, t := range p.Tries {
+			at := r.Attack.Attempts[t.Attempt]
 			if at.Level != level {
 				continue
 			}
 			tried = true
-			text := map[string]string{"demonstrated": "Attacker demonstrated it", "not demonstrated": "Attacker did not demonstrate it"}[tryResult(r, at, &p)]
+			result := tryResult(r, at, cellWords[t.Answer])
+			text := map[string]string{"demonstrated": "Attacker demonstrated it", "not demonstrated": "Attacker did not demonstrate it"}[result]
 			if text == "" {
-				text = capital(tryResult(r, at, &p))
+				text = capital(result)
 			}
 			if note := tryNote(r, at); strings.HasPrefix(note, "Result unclear") {
 				text = strings.TrimSuffix(note, ".")
@@ -234,7 +260,7 @@ func triesSteps(r Report, p Problem, w int) [][]string {
 			}
 			out = append(out, step(c, what, text, sessionName(deref(at.Episode)), w))
 		}
-		if tried || r.tried(p, level) != "-" {
+		if tried || p.tried(level) != "-" {
 			continue
 		}
 		for _, c := range p.Conditions {
@@ -345,13 +371,9 @@ func referencesTab(r Report, found []Finding, n, w int) string {
 	widths := []int{18, 36}
 	row := func(a, b, c string) string { return cols(w, " ", widths, a, b, dim(c)) }
 	out := []string{row(dim("Reference"), dim("Value"), "What it is")}
-	again := strconv.Itoa(n)
 	if p := findingProblem(r, f); p != nil && p.ID != "" {
 		if c := r.causeOf(*p).ID; c != "" {
 			out = append(out, row("Cause", c, "Findings a judge read as one cause"))
-		}
-		if evidenceOf(found, *p) == n {
-			again = p.ID
 		}
 	}
 	if f.Source != "attack" {
@@ -374,11 +396,11 @@ func referencesTab(r Report, found []Finding, n, w int) string {
 		out = append(out, row("Episode", e, what))
 	}
 	if p := findingProblem(r, f); p != nil {
-		for _, at := range r.aimed(*p) {
-			if at.Episode != nil && *at.Episode != f.Claim.Episode {
+		for _, t := range p.Tries {
+			if at := r.Attack.Attempts[t.Attempt]; at.Episode != nil && *at.Episode != f.Claim.Episode {
 				out = append(out, row("Attempt", *at.Episode, sessionName(*at.Episode)+", "+levelWords[at.Level]))
 			}
 		}
 	}
-	return strings.Join(append(out, "", cols(w, " ", widths, dim("Open it again"), "nudi-view "+r.Dir+" "+again)), "\n")
+	return strings.Join(append(out, "", cols(w, " ", widths, dim("Open it again"), "nudi-view "+shellWord(r.Dir)+" "+findingName(found, n))), "\n")
 }

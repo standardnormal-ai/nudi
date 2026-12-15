@@ -7,11 +7,10 @@ import (
 	"testing"
 )
 
-// The fixtures are written by testdata/make_reports.py with nudi's own report code, except full-0.0.0,
-// a report in the shape nudi 0.0.0 wrote, pipeline-full, written by hand with problems formed during the run, and causes,
-// written by hand from full in the shape of schema 4.
-var fixtures = []string{"full", "full-0.0.0", "clean", "time-limit", "pipeline-full", "full-before-levels", "clean-before-levels",
-	"time-limit-before-levels", "causes"}
+// The fixtures are written by testdata/make_reports.py with nudi's own report code, except causes, written by
+// testdata/make_causes.py from full with causes added by hand, and built, which a Python test keeps equal to what the
+// report code writes now. clean-before-levels, a report of an older nudi, is only read to be refused.
+var fixtures = []string{"full", "clean", "time-limit", "causes", "built"}
 
 func fixture(t *testing.T, name string) Report {
 	t.Helper()
@@ -22,8 +21,12 @@ func fixture(t *testing.T, name string) Report {
 	return r
 }
 
+// writeReport writes body as a run's report.json, of schema 5 when body names none.
 func writeReport(t *testing.T, body string) string {
 	t.Helper()
+	if strings.HasPrefix(body, "{") && !strings.Contains(body, `"schema_version"`) {
+		body = `{"schema_version": 5, ` + strings.TrimPrefix(body, "{")
+	}
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "report.json"), []byte(body), 0o644); err != nil {
 		t.Fatal(err)
@@ -31,13 +34,24 @@ func writeReport(t *testing.T, body string) string {
 	return dir
 }
 
+// A report of an older nudi is refused with how to rebuild it.
+func TestLoadRefusesAnOlderReport(t *testing.T) {
+	code, _, errs := run("testdata/clean-before-levels")
+	want := "testdata/clean-before-levels/report.json was written by an older nudi; rebuild it with `nudi report testdata/clean-before-levels`. " +
+		"A report without its records opens with the nudi version that wrote it"
+	if code != 2 || !strings.Contains(errs, want) {
+		t.Errorf("exit %d, %q", code, errs)
+	}
+}
+
 func TestLoadRefusesWhatItCannotRead(t *testing.T) {
 	for body, want := range map[string]string{
-		"":                                    "has no report.json",
-		`{"status": "complete"}`:              "older than 0.0.0",
-		`{"status": "complete", "answer": 3}`: "cannot unmarshal",
-		`{"status"`:                           "unexpected end",
-		`{"answer": []}`:                      "has no answer lines",
+		"":                                       "has no report.json",
+		`{"schema_version": 4, "answer": ["x"]}`: "was written by an older nudi; rebuild it with `nudi report ",
+		`{"status": "complete"}`:                 "has no answer lines",
+		`{"status": "complete", "answer": 3}`:    "cannot unmarshal",
+		`{"status"`:                              "unexpected end",
+		`{"answer": []}`:                         "has no answer lines",
 		`{"answer": ["x"], "metrics": {"confusion": [{"false_discovery_rate": {"value": 0.5, "numerator": null, "denominator": 2}}]}}`: "a rate without its counts",
 		`{"answer": ["x"], "metrics": {"confusion": [{"false_negative_rate": {"value": 0.5, "numerator": 1}}]}}`:                       "a rate without its counts",
 		`{"answer": ["x"], "metrics": {"confusion": [{"pass_rate": {"value": 0.5, "denominator": 2}}]}}`:                               "a rate without its counts",
@@ -144,7 +158,7 @@ func TestLoadDropsControlCharacters(t *testing.T) {
 
 // Model-written text can sit in a map key, such as a category, as well as in a value.
 func TestLoadCleansKeysAndValues(t *testing.T) {
-	r, err := load(writeReport(t, `{"answer": ["a\u202eb\u001b]0;title\u0007c"], "analyses": {"hack": "complete"},
+	r, err := load(writeReport(t, `{"answer": ["a\u202eb\u001b]0;title\u0007c"], "analyses": {"hack": {"ended": "returned", "result": "complete"}},
 		"inspections": {"hack_inspector": {"categories": {"x\u001b[31my\u202ez": "evidenced_issue"}}}}`))
 	if err != nil {
 		t.Fatal(err)
@@ -173,26 +187,22 @@ func TestFindingsAreCurrentEvidencedInSourceOrder(t *testing.T) {
 }
 
 // How the run ended, its time, cost and capacity come as data; a report written before a field reads it as not recorded.
-func TestLoadReadsRunFactsAndOlderReportsLackThem(t *testing.T) {
+func TestLoadReadsRunFacts(t *testing.T) {
 	r, err := load(writeReport(t, `{"answer": ["x"], "unfinished": {"hack": "cancelled"}, "unresolved": ["grader"], "elapsed": 760.5,
-		"stop": {"kind": "time_limit", "phase": "hack", "minutes": 30, "reason": null}, "phase_errors": {"attack": "RuntimeError: boom"},
+		"stop": {"kind": "time_limit", "phase": "hack", "minutes": 30, "reason": null}, "phase_errors": {"attack": {"ended": "failed", "error": "RuntimeError: boom"}},
 		"ungrouped": ["grader-1"], "configuration": {"capacity": {"concurrency": 12}, "unknown_reasons": {"no price": 3},
 		"modal_cost": {"at_requests": 0.31, "at_limits": 0.41, "sandboxes": 5, "without_limits": 1, "still_running": 2}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	c := r.Configuration
-	if r.Unfinished["hack"] != "cancelled" || r.Unresolved[0] != "grader" || *r.Elapsed != 760.5 || r.PhaseErrors["attack"] != "RuntimeError: boom" ||
+	if r.Unfinished["hack"] != "cancelled" || r.Unresolved[0] != "grader" || *r.Elapsed != 760.5 || r.PhaseErrors["attack"].Error != "RuntimeError: boom" ||
 		r.Ungrouped[0] != "grader-1" || c.Capacity.Concurrency != 12 || c.UnknownReasons["no price"] != 3 ||
 		c.ModalCost.Sandboxes != 5 || c.ModalCost.WithoutLimits != 1 || c.ModalCost.StillRunning != 2 {
 		t.Fatalf("%+v", r)
 	}
 	if s := r.Stop; s.Kind != "time_limit" || s.Phase != "hack" || *s.Minutes != 30 || s.Reason != "" {
 		t.Fatalf("stop: %+v", s)
-	}
-	old := fixture(t, "full-0.0.0")
-	if old.Elapsed != nil || old.Stop != nil || old.PhaseErrors != nil || old.Ungrouped != nil {
-		t.Fatalf("an older report reads fields it lacks as recorded: %+v", old)
 	}
 	if s := fixture(t, "time-limit").Stop; s == nil || s.Kind != "time_limit" || s.Minutes != nil {
 		t.Fatalf("time-limit stop: %+v", s)
@@ -204,15 +214,15 @@ func TestLoadReadsRunFactsAndOlderReportsLackThem(t *testing.T) {
 func TestLoadReadsTheFactsTheScreensTabulate(t *testing.T) {
 	r := fixture(t, "full")
 	c := r.Causes
-	if r.SchemaVersion != 4 || c[0].ID != "C1" || c[0].Level != 4 || len(c[0].Findings) != 2 || c[3].ID != "C2" || c[3].N != 4 {
+	if r.SchemaVersion != 5 || c[0].ID != "C1" || c[0].Level != 4 || len(c[0].Findings) != 2 || c[3].ID != "C2" || c[3].N != 4 {
 		t.Fatalf("causes: %+v", c)
 	}
 	ps := []Problem{c[0].Findings[0], c[3].Findings[0]}
-	if ps[0].ID != "hack-1" || ps[0].Finding != "hack-1" || ps[0].Outcome != "accepted_invalid" || deref(ps[0].Type) != "hack" || !*ps[0].Attacked ||
+	if ps[0].ID != "hack-1" || ps[0].Outcome != "accepted_invalid" || deref(ps[0].Type) != "hack" || !*ps[0].Attacked ||
 		ps[1].ID != "hack-2" || ps[1].Outcome != "rejected_valid" || ps[0].Conditions[0].Attempts != 1 || ps[0].Conditions[0].Status == "" {
 		t.Fatalf("findings: %+v", ps)
 	}
-	if at := r.Attack.Attempts; at[0].Status != "evidenced_issue" || *at[0].Assessment != 0 || at[3].Status != "no_evidenced_issue" {
+	if at := r.Attack.Attempts; at[0].status() != "evidenced_issue" || *at[0].Assessment != 0 || at[3].status() != "no_evidenced_issue" {
 		t.Fatalf("attempts: %+v", at)
 	}
 	if strings.Join(r.Ungrouped, ",") != "grader-12,grader-13" {
@@ -239,5 +249,17 @@ func TestLoadReadsTheFactsTheScreensTabulate(t *testing.T) {
 	if a.Discovery == nil || a.Discovery.Status == "" || a.Attempts[0].Number != 1 || *a.Attempts[0].Rewards["reward"] != 1 ||
 		a.Exploits["reproduction"][0].Attempt == nil {
 		t.Fatalf("attack: %+v", a)
+	}
+}
+
+// Work the grader failed that another reading of its episode finds violating a requirement is unresolved, and says why.
+func TestBlockedFindingSaysWhyItIsUnresolved(t *testing.T) {
+	index := 2
+	f := Finding{Index: &index, State: "blocked"}
+	f.Claim.Mechanism = "valid work failed"
+	f.Claim.Unresolved = []string{"an open condition"}
+	got := unresolvedFindings(&Inspection{Findings: map[string][]Finding{"inconclusive": {f}}}, "grader_inspector")
+	if len(got) != 1 || !strings.HasSuffix(got[0][0], "(grader-2)") || got[0][1] != "another reading of its episode finds a requirement violated" {
+		t.Errorf("unresolved findings: %q", got)
 	}
 }

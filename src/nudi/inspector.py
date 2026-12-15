@@ -8,6 +8,7 @@ to a fresh experiment implicitly.
 import asyncio
 import base64
 import hashlib
+import io
 import json
 import os
 import shlex
@@ -30,7 +31,6 @@ from langchain.agents.structured_output import ToolStrategy
 from langchain_core.callbacks import AsyncCallbackHandler
 from langchain_core.messages import BaseMessage, HumanMessage, ToolMessage, message_to_dict
 from langchain_litellm import ChatLiteLLM
-from litellm.llms.custom_httpx.http_handler import get_async_httpx_client
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.errors import GraphRecursionError
@@ -39,7 +39,7 @@ from langsmith import tracing_context
 
 from nudi import checks, inspection, inspector_sandbox
 from nudi.records import ErrorRecord, InfrastructureAbort, write_private
-from nudi.run_state import SpendingCapReached, account_refusal, again, current, model_calls, notice, settle
+from nudi.run_state import READ_TIMEOUT, SpendingCapReached, account_refusal, again, current, model_calls, notice, streamed
 
 # The profile identity is private to nudi; LiteLLM still receives the configured route.
 register_harness_profile("nudi-inspector", HarnessProfile(
@@ -62,9 +62,8 @@ DRAIN_TIMEOUT = 10
 # bound it tells the inspector about. A model turn takes two graph steps, the model and then its tools, so a request has
 # RECURSION_LIMIT // 2 model turns, the last of which can only return the summary.
 RECURSION_LIMIT = 9_999
-# Seconds a streamed answer may send no byte before its read fails and is tried again: the model gateway's documented
-# minimum, so its own cut after 120 s of silence normally comes first. Every answer measured took under 600 s in all.
-READ_TIMEOUT = 300
+# The name of the grader output Harbor's verifier writes in an episode.
+GRADER_LOG = "test-stdout.txt"
 
 
 def brief(error: Exception) -> bool:
@@ -79,52 +78,11 @@ class InspectorModel(ChatLiteLLM):
         return {**super()._get_ls_params(*args, **kwargs), "ls_provider": "nudi-inspector"}
 
     async def acompletion_with_retry(self, run_manager=None, **kwargs):
-        """LiteLLM's call, streamed on the wire so a silent answer fails at the read timeout, and read whole into the one
-        response a call that does not stream returns. It is tried again while it fails briefly, a stall, an error frame or
+        """LiteLLM's call through `streamed`. It is tried again while it fails briefly, a stall, an error frame or
         an early end midway included. ChatLiteLLM's own retry is off at its default of one attempt and never covers a 500,
         502 or 503."""
         run, _, name = current.get()
-
-        async def whole():
-            call = str(uuid4())
-            request = {**kwargs, "stream": True, "stream_options": {"include_usage": True}}
-            # LiteLLM's native Gemini stream reads through a client of its own without the call's timeout, so it gets the
-            # client LiteLLM gives the call that does not stream.
-            if self.model.startswith("gemini/"):
-                request["client"] = get_async_httpx_client(litellm.LlmProviders.VERTEX_AI, {"timeout": READ_TIMEOUT})
-            stream = await self.client.acompletion(**request, litellm_call_id=call)
-            kept, provider = {"refusal": [], "thinking": []}, stream.completion_stream
-
-            async def read():
-                # LiteLLM drops a streamed delta.refusal and the gateway's delta.thinking, its reasoning text, which an
-                # answer that does not stream keeps under provider_specific_fields.
-                async for chunk in provider:
-                    for name, texts in kept.items():
-                        texts.extend(text for choice in getattr(chunk, "choices", None) or () if (text := getattr(choice.delta, name, None)))
-                    yield chunk
-
-            # A stream LiteLLM opens only when it is first read stays its own.
-            if provider is not None:
-                stream.completion_stream = read()
-            try:
-                chunks = [chunk async for chunk in stream]
-                if stream.received_finish_reason is None and stream.intermittent_finish_reason is None:
-                    raise litellm.APIConnectionError("the stream ended before the answer finished", stream.custom_llm_provider,
-                                                     kwargs["model"])
-            except Exception as error:
-                settle(call, exception=error)
-                raise
-            response = litellm.stream_chunk_builder(chunks, messages=kwargs["messages"])
-            if joined := {name: "".join(texts) for name, texts in kept.items() if texts}:
-                message = response.choices[0].message
-                message.provider_specific_fields = {**(message.provider_specific_fields or {}), **joined}
-            # LiteLLM records no streamed answer, so it is recorded here. LiteLLM keeps the provider's usage chunks in
-            # `chunks`; without one, the usage of the rebuilt response is LiteLLM's estimate and is not counted.
-            reported = any(getattr(chunk, "usage", None) is not None for chunk in stream.chunks)
-            settle(call, response, unknown=None if reported else "unknown: the stream reported no usage")
-            return response
-
-        return await again(run, f"{name}: a model call failed", whole, brief)
+        return await again(run, f"{name}: a model call failed", lambda: streamed(self.client.acompletion, **kwargs), brief)
 
 
 def chat_model(config, key: str, callbacks=()) -> InspectorModel:
@@ -546,6 +504,11 @@ async def investigation(run, name: str, prompt: str, evidence: dict[str, Path], 
                 data = path.read_bytes()
                 for secret in run.keys.values():
                     data = data.replace(secret.encode(), b"[redacted]")
+                if relative.name == GRADER_LOG and len(data) > 2 * inspector_sandbox.GRADER_KEEP:
+                    # A long grader log is read cut, around a marker naming its whole copy beside it; the run file stays whole.
+                    full = target.with_name(f"full-{GRADER_LOG}")
+                    full.write_bytes(data)
+                    data = inspector_sandbox.ends(io.BytesIO(data), inspector_sandbox.GRADER_KEEP, f"/{full.relative_to(seed)}")
                 target.write_bytes(data)
             if fork is not None:
                 # Default modes, like the evidence above; the retained copies are owner-only.

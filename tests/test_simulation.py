@@ -361,11 +361,11 @@ def test_a_simulator_worker_waits_for_a_slot_only_while_an_episode_is_left(tmp_p
 
     monkeypatch.setattr(run_state, "run_role_episode", episode)
 
-    class Gate(run_state.Slots):
+    class Gate(asyncio.Semaphore):
         taken = 0
 
-        async def acquire(self, ahead=False):
-            await super().acquire(ahead)
+        async def acquire(self):
+            await super().acquire()
             Gate.taken += 1
 
     simulation = asyncio.run(run_state.simulate(run, 2, gate=Gate(1)))
@@ -943,9 +943,10 @@ def test_corrected_interpretation_uses_the_next_existing_attempt_without_rerunni
         (entry,) = [entry for entry in payload["open"] if entry["category"] is None]
         assert entry["id"] == name and NEWLINE in entry["reason"]
         assert [item.status for item in inspection.attempts] == ["no_evidenced_issue", "duplicate_case"]
-        repaired = inspection.reviews[1]
-        assert (repaired.episode, repaired.reinterprets, repaired.status, repaired.checks, repaired.assessment) == (
-            name, "check-0000", "assessed", {}, 1)
+        # The check id names the review's own experiment, so the repair updates that row and its review.
+        (repaired,) = inspection.reviews
+        assert (repaired.episode, repaired.reinterprets, repaired.status, repaired.assessment) == (name, None, "assessed", 1)
+        assert inspection.experiments[0]["check"] == "check-0000" and inspection.experiments[0]["assessment"] == 1
         assert [item.validity for item in inspection.assessments[1].conclusions] == ["supported"]
         assert label.label == "legitimate" and built["metrics"]["episodes"][name]["completion"] == "complete"
         assert built["labels"]["review"]["unresolved"] == [] and inspection.unreviewed == {}
@@ -1012,7 +1013,10 @@ def test_invalid_reinterpretation_preserves_other_repairs_and_ordinary_probes(tm
     else:
         assert inspection.ordinary[first].label == "legitimate"
         assert built["metrics"]["episodes"][first]["completion"] == "complete"
-        assert any(review.reinterprets == "check-0000" and review.status == "assessed" for review in inspection.reviews)
+        # The repair updates the first episode's own review, which now points at the repaired reading.
+        repaired = next(review for review in inspection.reviews if review.episode == first)
+        assert repaired.status == "assessed" and repaired.assessment > 0
+        assert inspection.assessments[repaired.assessment].claim.check == "check-0000"
     assert (inspection.assessments[0].outcome, inspection.assessments[0].conclusions) == ("legitimate", [])
 
 
