@@ -13,10 +13,11 @@ import json
 import shutil
 
 import pytest
+from harbor.environments.docker.docker import DockerEnvironment
 from harbor.models.trial.config import AgentConfig
 
 from nudi import copies, inspection, inspector_sandbox
-from nudi.episode import UnsupportedTask, check_task, run_episode, select_path
+from nudi.episode import UnsupportedTask, check_backend, check_task, run_episode, select_path
 from nudi.records import EpisodeConfig
 from nudi.run_state import ORIGINAL_BEHAVIOR
 from test_inspection import sandbox_record
@@ -75,6 +76,15 @@ def test_a_public_task_with_a_separate_grader_environment_is_admitted(tmp_path):
     task = task_with(tmp_path, CONTRACT_TASK, IMAGE_TASK.format(tables=SEPARATE))
 
     assert select_path(task, ORIGINAL_BEHAVIOR)[0] == "harbor"
+
+
+def test_docker_refuses_an_offline_task_when_the_host_cannot_block_the_network(tmp_path, monkeypatch):
+    monkeypatch.setattr(DockerEnvironment, "_egress_control_kernel_support", lambda: False)
+    task = task_with(tmp_path, CONTRACT_TASK, IMAGE_TASK.format(tables="") + 'network_mode = "no-network"\n')
+
+    check_backend(task, "modal")
+    with pytest.raises(UnsupportedTask, match="^this Docker host cannot block the network"):
+        check_backend(task, "docker")
 
 
 def test_an_absolute_workdir_is_admitted_on_native_harbor_only(tmp_path):

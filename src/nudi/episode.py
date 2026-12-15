@@ -505,6 +505,10 @@ def check_backend(task_dir: Path, backend: Backend) -> None:
         for name, environment in (("environment", config.environment), ("verifier.environment", config.verifier.environment)):
             if environment is not None and environment.gpus:
                 raise UnsupportedTask(f"[{name}].gpus = {environment.gpus} is not verified on Docker")
+        # Without Harbor's egress control, every Docker environment of a no-network task fails to start.
+        modes = (config.environment.network_mode, config.agent.network_mode, config.verifier.network_mode)
+        if NetworkMode.NO_NETWORK in modes and not DockerEnvironment._egress_control_kernel_support():
+            raise UnsupportedTask('this Docker host cannot block the network, which network_mode = "no-network" needs')
 
 
 def select_path(
