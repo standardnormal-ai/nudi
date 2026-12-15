@@ -609,6 +609,26 @@ def test_provider_reported_cost_counts_before_a_litellm_price(tmp_path, monkeypa
     assert record.known_cost == 0.5
 
 
+# A negative, boolean or object usage.cost is no charge; LiteLLM's price counts instead.
+@pytest.mark.parametrize("reported", [-0.5, True, {"total_cost": 0.5}])
+def test_malformed_provider_cost_falls_back_to_the_litellm_price(tmp_path, monkeypatch, credentials, reported):
+    override = ModelConfig(model="xai/grok-4.7", api_key_var="NUDI_UNPRICED_KEY")
+    run = new_run(tmp_path, monkeypatch, credentials, models={"inspector": override})
+    endpoint = Endpoint(usage={"cost": reported})
+
+    async def main():
+        async with serve(endpoint) as base_url:
+            with model_calls(run, "inspector", "probe"):
+                await call(base_url)
+
+    asyncio.run(main())
+
+    record = stored_run(run)
+    (recorded,) = record.calls
+    assert (recorded.cost_source, recorded.provider_cost) == ("litellm.completion_cost", None)
+    assert record.known_cost == recorded.cost > 0
+
+
 # The default model is absent from LiteLLM's cost map; the Merge gateway reports usage.cost.
 @pytest.mark.parametrize("model", [UNPRICED, GATEWAY["model"]])
 def test_provider_reported_cost_counts_when_litellm_has_no_price(tmp_path, monkeypatch, credentials, model):

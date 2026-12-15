@@ -2021,6 +2021,27 @@ def test_a_streamed_answer_reaches_the_agent_as_one_message_and_is_recorded_as_o
     assert streamed == whole == [1200, 85, 0.0031, PROVIDER_REPORTED, 0.0031, None]
 
 
+def test_a_streamed_answer_without_a_provider_cost_records_the_litellm_estimate_as_one(tmp_path, monkeypatch, credentials):
+    """LiteLLM writes its own estimate into the usage.cost of a stream it assembles; it is recorded as an estimate, as for
+    an answer that does not stream."""
+    monkeypatch.delitem(STREAM_USAGE, "cost")
+    run = new_run(tmp_path, monkeypatch, credentials)
+    endpoint = StreamedAnswers()
+
+    async def ask():
+        async with serve(endpoint) as base:
+            config = run.record.models["inspector"].model_copy(update={"api_base": base, "model": "openai/gpt-4o-mini", "reasoning_effort": None})
+            with run_state.model_calls(run, "inspector", "hack-session-1"):
+                await inspector.chat_model(config, run.keys["inspector"]).ainvoke("hi")
+                await inspector.litellm.acompletion(model=config.model, api_base=base, api_key=run.keys["inspector"],
+                                                    messages=[{"role": "user", "content": "hi"}])
+
+    asyncio.run(ask())
+    fields = ("cost", "cost_source", "provider_cost")
+    streamed, whole = ([call[name] for name in fields] for call in json.loads((run.config.output_dir / "run.json").read_text())["calls"])
+    assert streamed == whole and streamed[0] > 0 and streamed[1:] == ["litellm.completion_cost", None]
+
+
 def test_a_streamed_answer_keeps_the_reasoning_text_an_answer_that_does_not_stream_keeps(tmp_path, monkeypatch, credentials):
     """The gateway names its reasoning text `thinking`. LiteLLM keeps it under provider_specific_fields only for an answer
     that does not stream, so the streamed pieces are joined into the same field."""

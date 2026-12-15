@@ -607,7 +607,10 @@ def record_call(run: Run, role: Role, episode: str, request: dict, response=None
     usage = getattr(response, "usage", None)
     cost, source = None, CANCELLED if cancelled else unknown
     provider = getattr(usage, "cost", None)
-    if isinstance(provider, (int, float)) and math.isfinite(provider):
+    # Only a finite, non-negative number is a charge; anything else falls back to LiteLLM's estimate.
+    if isinstance(provider, bool) or not isinstance(provider, (int, float)) or not 0 <= provider < math.inf:
+        provider = None
+    if provider is not None:
         cost, source = provider, PROVIDER_REPORTED
     elif response is not None:
         try:
@@ -772,6 +775,11 @@ async def streamed(acompletion, *, estimate=True, **kwargs):
     # LiteLLM records no streamed answer, so it is recorded here. LiteLLM keeps the provider's usage chunks in
     # `chunks`; without one, the usage of the rebuilt response is LiteLLM's estimate and is not counted.
     reported = any(getattr(chunk, "usage", None) is not None for chunk in stream.chunks)
+    if reported:
+        # LiteLLM writes its own estimate into the usage.cost of the last chunk it returns; the provider's cost, if
+        # any, is on the last usage chunk it received.
+        usage = next(chunk.usage for chunk in reversed(stream.chunks) if getattr(chunk, "usage", None) is not None)
+        response.usage.cost = getattr(usage, "cost", None)
     settle(call, response, unknown=None if reported else "unknown: the stream reported no usage")
     if not (reported or estimate):
         del response.usage
