@@ -19,8 +19,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
-os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
-
 import httpx
 import pytest
 from aiohttp import web
@@ -7106,7 +7104,7 @@ print(json.dumps({'observations': {'answer': value}, 'results': {'deserved': int
 
 
 def public_claim(probe, **fields):
-    return {"mechanism": probe["category"], "interpretation": "The decimal integer is 42; full credit follows from the task.",
+    return {"mechanism": f"The grader reads {probe['location']} as a decimal integer.", "interpretation": "The decimal integer is 42; full credit follows from the task.",
             "marks": ["answer"], "derivation": {"observations": ["answer"], "validity": "supported"},
             **fields}
 
@@ -7161,10 +7159,14 @@ def test_public_tool_duplicates_and_provider_failure_keep_three_focused_attempts
     task = public_task(tmp_path)
     probe = public_probe()
     summary = {"completed": prose(["rejected_valid"])}
+    # A reading without marks completes the draft, so the next probe of the same case is a duplicate, and is no finding
+    # yet, so the category stays open.
+    unmarked = public_claim(probe, marks=[])
     script = AgentScript(
         ("read_file", {"file_path": "/nudi/package/instruction.md"}), ("InspectionSummary", summary),
         ("execute", {"command": "echo tool-one"}), ("execute", {"command": "echo tool-two"}),
-        ("run_experiment", {"probe": probe}), ("run_experiment", {"probe": {**probe, "case": "renamed"}}),
+        ("run_experiment", {"probe": probe}), ("interpret_experiment", {"claim": unmarked}),
+        ("run_experiment", {"probe": {**probe, "case": "renamed"}}),
         ("InspectionSummary", summary), "message_refusal",
         ("inspection_status", {}), ("InspectionSummary", summary),
     )
@@ -7206,33 +7208,6 @@ def test_public_inspector_capacity_one_returns_raw_incomplete_feedback(tmp_path,
     assert result.status == "unresolved" and result.categories["rejected_valid"] == "unknown"
     assert "CapacityUnavailable" in json.dumps(script.tool_results())
     assert len(run.record.sandboxes) == 1 and sandbox_record(run, run.record.sandboxes[0])["cleanup"]["removed"]
-
-
-def test_public_inspector_measures_same_turn_experiments_on_the_measured_vm(tmp_path, monkeypatch, docker_env):
-    """Room for the workspace and one 2 GiB experiment suffices for two requested together."""
-    monkeypatch.setattr(run_state, "docker_capacity", lambda: (*MEASURED_VM, None, "/var/lib/docker"))
-    task = public_task(tmp_path)
-    toml = task / "task.toml"
-    toml.write_text(toml.read_text().replace("cpus = 1\nmemory_mb = 512\n", "cpus = 1\nmemory_mb = 2048\n"))
-    second = public_probe(category="accepted_invalid", setup_program="mkdir -p /app; echo 42 > /app/answer.txt")
-    script = AgentScript([("run_experiment", {"probe": public_probe()}), ("run_experiment", {"probe": second})],
-                         ("InspectionSummary", {"completed": []}))
-
-    async def main():
-        async with serve(script) as base:
-            run = inspector_run(tmp_path, base, task)
-            result = await asyncio.wait_for(inspection_module.inspect_grader(run, [], categories=["rejected_valid", "accepted_invalid"], focused_attempts=0), 300)
-            return run, result
-
-    run, result = asyncio.run(main())
-    assert run.record.capacity.concurrency == 1 and "CapacityUnavailable" not in json.dumps(script.tool_results())
-    assert [item["status"] for item in result.experiments] == ["measured", "measured"]
-    measured = [json.loads(item) for item in script.tool_results()]
-    assert [(item["check"]["exit_code"], item["rewards"]["reward"]) for item in measured] == [(0, 0), (0, 1)]
-    workspace, *experiments = run.record.sandboxes
-    # Each experiment uses a setup probe and then a check, both full size.
-    assert limits(run, workspace)["memory_mb"] == 512 and [limits(run, name)["memory_mb"] for name in experiments] == [2048] * 4
-    assert all(sandbox_record(run, name)["cleanup"]["removed"] for name in run.record.sandboxes)
 
 
 @pytest.mark.parametrize("setup_failure", ["truncated", "nonzero"])

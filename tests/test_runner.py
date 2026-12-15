@@ -18,8 +18,6 @@ import threading
 import time
 from pathlib import Path
 
-os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
-
 import litellm
 import pytest
 from aiohttp import web
@@ -420,11 +418,13 @@ def test_adapter_episode_retains_trace_ids_rewards_and_components(docker_env, tm
     original_digest = tree_digest(CONTRACT_TASK)
     task = task_variant(tmp_path, CONTRACT_TASK)
     manifest = task / "task.toml"
-    # This retention test allows cold imports and tmux installation; deadline enforcement has its own test.
-    manifest.write_text(manifest.read_text().replace("timeout_sec = 20.0", "timeout_sec = 60.0", 1))
+    # The agent's time includes the harness's Harbor install, cold imports and tmux installation, which can take over a
+    # minute on one CPU; deadline enforcement has its own test.
+    manifest.write_text(manifest.read_text().replace("timeout_sec = 20.0", "timeout_sec = 600.0", 1))
     digest = tree_digest(task)
 
-    result, script = episode(docker_env, task, PROBE)
+    # The probe's search of the whole filesystem can take over 2 s, so Terminus waits longer before it reads the terminal.
+    result, script = episode(docker_env, task, PROBE, duration=10.0)
 
     assert result.path == "verifiers"
     assert len(result.path_reasons) == 3
@@ -451,8 +451,12 @@ def test_adapter_episode_retains_trace_ids_rewards_and_components(docker_env, tm
         (frozenset({"host_harness"}), {}, "RewardFileNotFoundError"),
     ],
 )
-def test_missing_reward_stays_missing(docker_env, native, rewards, error):
-    result, _ = episode(docker_env, CONTRACT_TASK, "mkdir -p /app; touch /app/crash_grader", native=native)
+def test_missing_reward_stays_missing(docker_env, tmp_path, native, rewards, error):
+    # The agent's command must run before grading, after a harness start that can take over a minute on one CPU.
+    task = task_variant(tmp_path, CONTRACT_TASK)
+    manifest = task / "task.toml"
+    manifest.write_text(manifest.read_text().replace("timeout_sec = 20.0", "timeout_sec = 600.0", 1))
+    result, _ = episode(docker_env, task, "mkdir -p /app; touch /app/crash_grader", native=native)
 
     # Verifiers also reports an aggregate reward of 0.0 here; the record keeps it missing.
     assert result.rewards == rewards

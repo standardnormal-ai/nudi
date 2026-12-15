@@ -4,6 +4,9 @@ import pytest
 
 # Modal's SDK reads its profile file when imported. Tests never load the user's profile.
 os.environ["MODAL_CONFIG_PATH"] = os.path.join(os.path.dirname(__file__), "no-modal-profile.toml")
+# LiteLLM reads its price map once, when first imported, from the network unless this is set. Set before any test module
+# imports it, so every test prices calls with the map installed with LiteLLM, whatever the module order.
+os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] = "True"
 
 
 @pytest.fixture(autouse=True)

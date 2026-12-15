@@ -13,8 +13,6 @@ import tracemalloc
 from pathlib import Path
 from types import SimpleNamespace
 
-os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
-
 import pytest
 from harbor.environments.base import ExecResult
 from harbor.environments.factory import EnvironmentFactory

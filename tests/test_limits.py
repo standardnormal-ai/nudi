@@ -9,8 +9,6 @@ import json
 import os
 import types
 
-os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
-
 import litellm
 import pytest
 from aiohttp import web
@@ -75,8 +73,8 @@ class Endpoint:
 class RecordingTerminus(TerminusScript):
     """The runner's Terminus 2 script, also recording each request's credential."""
 
-    def __init__(self, command: str):
-        super().__init__(command)
+    def __init__(self, command: str, duration: float = 2.0):
+        super().__init__(command, duration)
         self.auth: list[str | None] = []
 
     async def chat(self, request: web.Request) -> web.Response:
@@ -879,13 +877,18 @@ def docker_run(output, credentials, script, monkeypatch, role, model, task=CONTR
 
 
 def test_simulator_episode_routes_mimo_with_the_file_credential_and_keeps_task_limits(
-    docker_env, credentials, monkeypatch
+    docker_env, credentials, monkeypatch, tmp_path
 ):
     credentials.write_text(f"XIAOMI_MIMO_API_KEY={PROVIDER_KEY}\n")
-    script = RecordingTerminus(LIMITS_PROBE)
+    # The probe's search of the whole filesystem can take over 2 s on a busy host, so Terminus waits longer before it
+    # reads the terminal, within a longer agent timeout.
+    script = RecordingTerminus(LIMITS_PROBE, duration=10.0)
+    task = task_variant(tmp_path, CONTRACT_TASK)
+    manifest = task / "task.toml"
+    manifest.write_text(manifest.read_text().replace("timeout_sec = 20.0", "timeout_sec = 60.0", 1))
 
     mimo = ModelConfig(model="xiaomi_mimo/mimo-v2.6-pro", reasoning_effort="high")
-    run, result = docker_run(docker_env, credentials, script, monkeypatch, "simulator", mimo)
+    run, result = docker_run(docker_env, credentials, script, monkeypatch, "simulator", mimo, task=task)
 
     assert result.path == "harbor" and result.errors == []
     assert result.rewards["reward"] == 1.0
