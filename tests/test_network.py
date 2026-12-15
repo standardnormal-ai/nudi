@@ -26,6 +26,7 @@ from test_runner import CONTRACT_TASK, FIXTURES, MODEL, docker_env, episode, tas
 NETWORK_TASK = FIXTURES / "network-task"
 IMAGE_TASK = 'schema_version = "1.4"\n{tables}[environment]\ndocker_image = "python:3.12-slim"\n'
 OFFLINE = '[agent]\nnetwork_mode = "no-network"\n[verifier]\nnetwork_mode = "no-network"\n'
+SEPARATE = '[verifier]\nenvironment_mode = "separate"\n[verifier.environment]\ncpus = 1\nmemory_mb = 512\n'
 MODES = [("no-network", 0.0), ("public", 1.0), ("baseline", 0.0)]
 
 
@@ -70,6 +71,12 @@ def test_equal_agent_and_verifier_networks_are_admitted_on_native_harbor_only(tm
         select_path(task, frozenset())
 
 
+def test_a_public_task_with_a_separate_grader_environment_is_admitted(tmp_path):
+    task = task_with(tmp_path, CONTRACT_TASK, IMAGE_TASK.format(tables=SEPARATE))
+
+    assert select_path(task, ORIGINAL_BEHAVIOR)[0] == "harbor"
+
+
 def test_an_absolute_workdir_is_admitted_on_native_harbor_only(tmp_path):
     task = task_with(tmp_path, CONTRACT_TASK, IMAGE_TASK.format(tables="") + 'workdir = "/app"\n')
 
@@ -93,6 +100,8 @@ def test_an_absolute_workdir_is_admitted_on_native_harbor_only(tmp_path):
         ("", 'workdir = ""\n', r"\[environment\]\.workdir"),
         ('[agent]\nnetwork_mode = "public"\n', 'network_mode = "no-network"\n',
          r"\[agent\]\.network_mode and \[verifier\]\.network_mode"),
+        # The separate grader's unset phase takes its own environment's public network.
+        (SEPARATE, 'network_mode = "no-network"\n', r"\[agent\]\.network_mode and \[verifier\]\.network_mode"),
         ("", 'network_mode = "allowlist"\nallowed_hosts = ["pypi.org"]\n', r"\[environment\]\.network_mode"),
         ("", "allowed_hosts = []\n", r"\[environment\]\.allowed_hosts"),
     ],
@@ -107,15 +116,24 @@ def test_other_network_settings_stay_refused(tmp_path, tables, environment, reas
 # Modal, through the fakes of `test_backend`: what nudi asks Modal for, not what Modal enforces.
 
 
-def test_a_modal_sandbox_of_an_offline_task_is_created_with_its_network_blocked(tmp_path, monkeypatch):
+# The second task's separate grader environment is public; its sandbox still gets the agent's network.
+@pytest.mark.parametrize(
+    ("toml", "definition"),
+    [
+        (IMAGE_TASK.format(tables=OFFLINE), False),
+        (IMAGE_TASK.format(tables=SEPARATE.replace("[verifier.environment]", 'network_mode = "no-network"\n[verifier.environment]'))
+         + 'network_mode = "no-network"\n', True),
+    ],
+)
+def test_a_modal_sandbox_of_an_offline_task_is_created_with_its_network_blocked(tmp_path, monkeypatch, toml, definition):
     pytest.importorskip("modal", reason="needs the modal extra: pip install 'nudi[modal]'")
     from test_backend import Modal, modal_run
 
     modal = Modal(monkeypatch)
-    run = modal_run(tmp_path, monkeypatch, task_dir=task_with(tmp_path, CONTRACT_TASK, IMAGE_TASK.format(tables=OFFLINE)))
+    run = modal_run(tmp_path, monkeypatch, task_dir=task_with(tmp_path, CONTRACT_TASK, toml))
 
     async def main():
-        async with inspector_sandbox.sandbox(run, "probe"):
+        async with inspector_sandbox.sandbox(run, "probe", definition=definition):
             pass
 
     asyncio.run(main())

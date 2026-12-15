@@ -32,7 +32,8 @@ from harbor.models.task.config import ArtifactConfig, EnvironmentConfig as TaskE
 from harbor.models.task.task import Task
 from harbor.models.trial.paths import EnvironmentPaths, TrialPaths
 from harbor.trial.artifact_handler import artifact_host_path
-from harbor.models.task.verifier_mode import VerifierEnvironmentMode, resolve_task_verifier_mode, resolve_verifier_environment_definition
+from harbor.models.task.verifier_mode import (VerifierEnvironmentMode, resolve_effective_verifier_env_config,
+                                              resolve_task_verifier_mode, resolve_verifier_environment_definition)
 from harbor.models.trial.config import AgentConfig, EnvironmentConfig, ResourceMode, TaskConfig, TrialConfig, VerifierConfig
 from harbor.models.trial.result import TrialResult
 from harbor.trial.queue import TrialQueue
@@ -388,9 +389,10 @@ def check_task(task_dir: Path) -> dict[tuple[str, ...], object]:
             if key not in verifier:
                 raise UnsupportedTask(f"[verifier.environment].{key} is not declared, which native Harbor needs")
     config = Task(task_dir).config
-    # An unset phase runs under the environment's baseline.
-    baseline = config.environment.network_mode
-    if (config.agent.network_mode or baseline) != (config.verifier.network_mode or baseline):
+    # An unset phase runs under the baseline of its environment; Harbor grades in a separate verifier environment when
+    # there is one.
+    grading = resolve_effective_verifier_env_config(config, None) or config.environment
+    if (config.agent.network_mode or config.environment.network_mode) != (config.verifier.network_mode or grading.network_mode):
         raise UnsupportedTask("[agent].network_mode and [verifier].network_mode are not verified unless they are equal: "
                               "nudi's sandboxes run inspector commands and the copied grader under the agent's network")
     if isinstance(verifier, dict) and "build_timeout_sec" in verifier and (

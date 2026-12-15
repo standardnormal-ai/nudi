@@ -337,7 +337,7 @@ async def sandbox(run, purpose: str, *, copy=None, definition: bool = False, art
     # The task environment this sandbox builds, whose failed starts count; a state copy builds none.
     kind = None if copy is not None else "environment" if own else "verifier environment"
     # Never more network than the task's agent has; check_task admits a grader network only when it is the same.
-    policy = task.config.agent.explicit_phase_policy() or config.resolve_baseline()
+    policy = task.config.agent.explicit_phase_policy() or task.config.environment.resolve_baseline()
     # Harbor's override applies to this environment only; the copied files keep the declaration.
     override = run.record.capacity.workspace_memory_mb if purpose == "workspace" else None
     backend = run.config.backend
