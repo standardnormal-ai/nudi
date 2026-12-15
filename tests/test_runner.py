@@ -904,8 +904,8 @@ def test_native_path_admits_and_uses_any_finite_positive_build_timeout(tmp_path,
         ("", "storage_mb = 1024.0\n", r"\[environment\]\.storage_mb"),
         ("", 'storage_mb = "1024"\n', r"\[environment\]\.storage_mb"),
         ("", "storage_mb = true\n", r"\[environment\]\.storage_mb"),
-        # Only Harbor's default network mode and operating system parse as if omitted.
-        ("", 'network_mode = "no-network"\n', r"\[environment\]\.network_mode"),
+        # An allowlist network mode and another operating system stay refused.
+        ("", 'network_mode = "allowlist"\n', r"\[environment\]\.network_mode"),
         ('[verifier.environment]\nnetwork_mode = "allowlist"\n', "", r"\[verifier\.environment\]\.network_mode"),
         ('[verifier.environment]\nos = "windows"\n', "", r"\[verifier\.environment\]\.os"),
         ('[environment.env]\nTOKEN = "literal"\n', "", r"\[environment\]\.env"),

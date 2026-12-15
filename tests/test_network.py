@@ -1,10 +1,11 @@
-"""Per-phase network settings: `[agent]` and `[verifier]` network_mode and `[environment].workdir`.
+"""Network settings: `[agent]`, `[verifier]` and `[environment]` network_mode, and `[environment].workdir`.
 
 Admission tests are fast, and the Modal test uses fakes. The rest need Docker and are skipped without
 it: the network-task fixture's image has no tmux, and its solution, grader and each nudi sandbox run
 `fetches`, which tries an HTTPS request, a TLS handshake over TCP with a public IP and a `pip download`. With both phases at "no-network" every fetch fails in
 the agent phase, the grader and every sandbox nudi opens for its own agents, while harness setup, which
-Harbor runs under the public baseline, still installs tmux. The public variant fetches all three.
+Harbor runs under the public baseline, still installs tmux. The public variant fetches all three. The "baseline"
+variant sets "no-network" on the environment instead of the phases, and its image brings tmux.
 """
 
 import asyncio
@@ -25,14 +26,20 @@ from test_runner import CONTRACT_TASK, FIXTURES, MODEL, docker_env, episode, tas
 NETWORK_TASK = FIXTURES / "network-task"
 IMAGE_TASK = 'schema_version = "1.4"\n{tables}[environment]\ndocker_image = "python:3.12-slim"\n'
 OFFLINE = '[agent]\nnetwork_mode = "no-network"\n[verifier]\nnetwork_mode = "no-network"\n'
-MODES = [("no-network", 0.0), ("public", 1.0)]
+MODES = [("no-network", 0.0), ("public", 1.0), ("baseline", 0.0)]
 
 
 def variant(tmp_path, mode: str):
     task = tmp_path / NETWORK_TASK.name
     shutil.copytree(NETWORK_TASK, task)
     toml = task / "task.toml"
-    toml.write_text(toml.read_text().replace('"no-network"', f'"{mode}"'))
+    if mode != "baseline":
+        toml.write_text(toml.read_text().replace('"no-network"', f'"{mode}"'))
+        return task
+    # [environment] is the last table: the phases are left unset and take its mode.
+    toml.write_text(toml.read_text().replace('network_mode = "no-network"\n', "") + 'network_mode = "no-network"\n')
+    dockerfile = task / "environment" / "Dockerfile"
+    dockerfile.write_text(dockerfile.read_text() + "RUN apt-get update && apt-get install -y --no-install-recommends tmux\n")
     return task
 
 
@@ -44,19 +51,22 @@ def fetched(value: float, prefix: str = "") -> dict:
 
 
 @pytest.mark.parametrize(
-    "tables",
+    ("tables", "environment"),
     [
-        OFFLINE,
-        '[agent]\nnetwork_mode = "public"\n[verifier]\nnetwork_mode = "public"\n',
-        '[agent]\nnetwork_mode = "public"\n',
+        (OFFLINE, ""),
+        ('[agent]\nnetwork_mode = "public"\n[verifier]\nnetwork_mode = "public"\n', ""),
+        ('[agent]\nnetwork_mode = "public"\n', ""),
+        ("", 'network_mode = "no-network"\n'),
+        ('[agent]\nnetwork_mode = "no-network"\n', 'network_mode = "no-network"\n'),
+        ('[agent]\nnetwork_mode = "public"\n[verifier]\nnetwork_mode = "public"\n', 'network_mode = "no-network"\n'),
     ],
 )
-def test_equal_agent_and_verifier_networks_are_admitted_on_native_harbor_only(tmp_path, tables):
-    task = task_with(tmp_path, CONTRACT_TASK, IMAGE_TASK.format(tables=tables))
+def test_equal_agent_and_verifier_networks_are_admitted_on_native_harbor_only(tmp_path, tables, environment):
+    task = task_with(tmp_path, CONTRACT_TASK, IMAGE_TASK.format(tables=tables) + environment)
 
-    assert set(check_task(task)) <= {("agent", "network_mode"), ("verifier", "network_mode")}
+    assert set(check_task(task)) <= {("agent", "network_mode"), ("verifier", "network_mode"), ("environment", "network_mode")}
     assert select_path(task, ORIGINAL_BEHAVIOR)[0] == "harbor"
-    with pytest.raises(UnsupportedTask, match=r"\[agent\]\.network_mode is not verified on the Verifiers adapter"):
+    with pytest.raises(UnsupportedTask, match=r"\]\.network_mode is not verified on the Verifiers adapter"):
         select_path(task, frozenset())
 
 
@@ -81,7 +91,10 @@ def test_an_absolute_workdir_is_admitted_on_native_harbor_only(tmp_path):
         ("", "workdir = 1\n", r"\[environment\]\.workdir"),
         ("", 'workdir = "app"\n', r"\[environment\]\.workdir"),
         ("", 'workdir = ""\n', r"\[environment\]\.workdir"),
-        ("", 'network_mode = "no-network"\n', r"\[environment\]\.network_mode"),
+        ('[agent]\nnetwork_mode = "public"\n', 'network_mode = "no-network"\n',
+         r"\[agent\]\.network_mode and \[verifier\]\.network_mode"),
+        ("", 'network_mode = "allowlist"\nallowed_hosts = ["pypi.org"]\n', r"\[environment\]\.network_mode"),
+        ("", "allowed_hosts = []\n", r"\[environment\]\.allowed_hosts"),
     ],
 )
 def test_other_network_settings_stay_refused(tmp_path, tables, environment, reason):
