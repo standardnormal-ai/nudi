@@ -349,7 +349,7 @@ async def sandbox(run, purpose: str, *, copy=None, definition: bool = False, art
                      "cpu_enforcement": settings.cpu_enforcement_policy.value,
                      "memory_enforcement": settings.memory_enforcement_policy.value,
                      "docker_image": config.docker_image,
-                     "network_mode": str(policy.network_mode), "allowed_hosts": policy.allowed_hosts},
+                     "network_mode": policy.network_mode.value, "allowed_hosts": policy.allowed_hosts},
         state_copy=copy.id if copy is not None else None)
     box = Sandbox(run, record, task, paths, scratch)
     private_dir(box.directory.parent)
