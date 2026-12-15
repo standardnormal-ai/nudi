@@ -589,12 +589,14 @@ def test_a_call_still_pending_when_its_calls_end_normally_is_counted_with_unknow
     assert "xai/grok-4.7: a call's cost is unknown and does not count toward the spending cap" in record.warnings
 
 
-# LiteLLM prices the first model and prices the second at 0; the provider's reported cost counts for both.
+# LiteLLM prices the first model and prices the second at 0; the provider's reported cost counts for both, also
+# in the breakdown form.
+@pytest.mark.parametrize("reported", [0.5, {"total_cost": 0.5}])
 @pytest.mark.parametrize("model", ["xai/grok-4.7", "openai/anthropic/claude-sonnet-5-5"])
-def test_provider_reported_cost_counts_before_a_litellm_price(tmp_path, monkeypatch, credentials, model):
+def test_provider_reported_cost_counts_before_a_litellm_price(tmp_path, monkeypatch, credentials, model, reported):
     override = ModelConfig(model=model, api_key_var="NUDI_UNPRICED_KEY")
     run = new_run(tmp_path, monkeypatch, credentials, models={"inspector": override})
-    endpoint = Endpoint(usage={"cost": 0.5})
+    endpoint = Endpoint(usage={"cost": reported})
 
     async def main():
         async with serve(endpoint) as base_url:
@@ -609,8 +611,8 @@ def test_provider_reported_cost_counts_before_a_litellm_price(tmp_path, monkeypa
     assert record.known_cost == 0.5
 
 
-# A negative, boolean or object usage.cost is no charge; LiteLLM's price counts instead.
-@pytest.mark.parametrize("reported", [-0.5, True, {"total_cost": 0.5}])
+# A negative, boolean or other non-numeric usage.cost is no charge; LiteLLM's price counts instead.
+@pytest.mark.parametrize("reported", [-0.5, True, "0.5", {"total_cost": -0.5}])
 def test_malformed_provider_cost_falls_back_to_the_litellm_price(tmp_path, monkeypatch, credentials, reported):
     override = ModelConfig(model="xai/grok-4.7", api_key_var="NUDI_UNPRICED_KEY")
     run = new_run(tmp_path, monkeypatch, credentials, models={"inspector": override})

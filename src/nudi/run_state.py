@@ -607,6 +607,9 @@ def record_call(run: Run, role: Role, episode: str, request: dict, response=None
     usage = getattr(response, "usage", None)
     cost, source = None, CANCELLED if cancelled else unknown
     provider = getattr(usage, "cost", None)
+    # Some providers report the charge as a breakdown, as LiteLLM accepts it.
+    if isinstance(provider, dict):
+        provider = provider.get("total_cost")
     # Only a finite, non-negative number is a charge; anything else falls back to LiteLLM's estimate.
     if isinstance(provider, bool) or not isinstance(provider, (int, float)) or not 0 <= provider < math.inf:
         provider = None
