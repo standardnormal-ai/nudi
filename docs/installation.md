@@ -5,7 +5,7 @@ nudi needs Python 3.12, a sandbox backend (Docker or a Modal account) and an API
 ## Requirements
 
 - Python 3.12 on the host that runs nudi.
-- A local Harbor task folder with `task.toml`, `instruction.md`, its environment (`environment/Dockerfile` or a declared `docker_image`) and its grader (`tests/test.sh` and supporting files). The task environment needs Python 3 for inspector checks. Modal does not support tasks with `environment/docker-compose.yaml`, and Docker does not support tasks that declare GPUs. See [Get tasks](#get-tasks).
+- A local Harbor task folder with `task.toml`, `instruction.md`, its environment (`environment/Dockerfile` or a declared `docker_image`) and its grader (`tests/test.sh` and supporting files). The task environment needs Python 3 for inspector checks. Modal does not support tasks with `environment/docker-compose.yaml`, and Docker does not support tasks that declare GPUs. A task may set `network_mode` under `[agent]` and `[verifier]` to `"public"` or `"no-network"` when both are the same; nudi's own sandboxes then get the agent's network. See [Get tasks](#get-tasks).
 - Docker, or a Modal account for `--backend modal`, which needs no Docker. On Docker, nudi runs as many episodes at once as the task's declared CPUs and memory fit in 90% of Docker's CPUs and memory. On a Docker host with 2 CPUs, sandboxes ran one at a time.
 - At least 10 GiB free where records go and where Docker stores its data. See [Disk space](#disk-space).
 - An API key for the simulator, inspector and attacker roles, in a credentials file outside the task folder or in an environment variable. See [Configure models and credentials](#configure-models-and-credentials).

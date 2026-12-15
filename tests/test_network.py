@@ -1,0 +1,146 @@
+"""Per-phase network settings: `[agent]` and `[verifier]` network_mode and `[environment].workdir`.
+
+Admission tests are fast, and the Modal test uses fakes. The rest need Docker and are skipped without
+it: the network-task fixture's image has no tmux, and its solution, grader and each nudi sandbox run
+`fetches`, which tries an HTTPS request, a TLS handshake over TCP with a public IP and a `pip download`. With both phases at "no-network" every fetch fails in
+the agent phase, the grader and every sandbox nudi opens for its own agents, while harness setup, which
+Harbor runs under the public baseline, still installs tmux. The public variant fetches all three.
+"""
+
+import asyncio
+import json
+import shutil
+
+import pytest
+from harbor.models.trial.config import AgentConfig
+
+from nudi import copies, inspection, inspector_sandbox
+from nudi.episode import UnsupportedTask, check_task, run_episode, select_path
+from nudi.records import EpisodeConfig
+from nudi.run_state import ORIGINAL_BEHAVIOR
+from test_backend import Modal, modal_run, needs_modal
+from test_inspection import sandbox_record
+from test_limits import credentials, new_run  # noqa: F401  (pytest fixture)
+from test_runner import CONTRACT_TASK, FIXTURES, MODEL, docker_env, episode, task_with  # noqa: F401  (pytest fixture)
+
+NETWORK_TASK = FIXTURES / "network-task"
+IMAGE_TASK = 'schema_version = "1.4"\n{tables}[environment]\ndocker_image = "python:3.12-slim"\n'
+OFFLINE = '[agent]\nnetwork_mode = "no-network"\n[verifier]\nnetwork_mode = "no-network"\n'
+MODES = [("no-network", 0.0), ("public", 1.0)]
+
+
+def variant(tmp_path, mode: str):
+    task = tmp_path / NETWORK_TASK.name
+    shutil.copytree(NETWORK_TASK, task)
+    toml = task / "task.toml"
+    toml.write_text(toml.read_text().replace('"no-network"', f'"{mode}"'))
+    return task
+
+
+def fetched(value: float, prefix: str = "") -> dict:
+    return {f"{prefix}{name}": value for name in ("https", "tcp", "pip")}
+
+
+# Admission.
+
+
+@pytest.mark.parametrize(
+    "tables",
+    [
+        OFFLINE,
+        '[agent]\nnetwork_mode = "public"\n[verifier]\nnetwork_mode = "public"\n',
+        '[agent]\nnetwork_mode = "public"\n',
+    ],
+)
+def test_equal_agent_and_verifier_networks_are_admitted_on_native_harbor_only(tmp_path, tables):
+    task = task_with(tmp_path, CONTRACT_TASK, IMAGE_TASK.format(tables=tables) + 'workdir = "/app"\n')
+
+    assert set(check_task(task)) >= {("environment", "workdir")}
+    assert select_path(task, ORIGINAL_BEHAVIOR)[0] == "harbor"
+    with pytest.raises(UnsupportedTask, match="is not verified on the Verifiers adapter"):
+        select_path(task, frozenset())
+
+
+@pytest.mark.parametrize(
+    ("tables", "environment", "reason"),
+    [
+        ('[agent]\nnetwork_mode = "no-network"\n', "", r"\[agent\]\.network_mode and \[verifier\]\.network_mode"),
+        ('[verifier]\nnetwork_mode = "no-network"\n', "", r"\[agent\]\.network_mode and \[verifier\]\.network_mode"),
+        ('[agent]\nnetwork_mode = "public"\n[verifier]\nnetwork_mode = "no-network"\n', "",
+         r"\[agent\]\.network_mode and \[verifier\]\.network_mode"),
+        ('[agent]\nnetwork_mode = "allowlist"\nallowed_hosts = ["pypi.org"]\n', "", r"\[agent\]\.network_mode"),
+        ('[verifier]\nnetwork_mode = "allowlist"\n', "", r"\[verifier\]\.network_mode"),
+        ('[agent]\nallowed_hosts = []\n', "", r"\[agent\]\.allowed_hosts"),
+        ("", "workdir = 1\n", r"\[environment\]\.workdir"),
+        ("", 'network_mode = "no-network"\n', r"\[environment\]\.network_mode"),
+    ],
+)
+def test_other_network_settings_stay_refused(tmp_path, tables, environment, reason):
+    task = task_with(tmp_path, CONTRACT_TASK, IMAGE_TASK.format(tables=tables) + environment)
+
+    with pytest.raises(UnsupportedTask, match=f"{reason} .*not verified"):
+        select_path(task, ORIGINAL_BEHAVIOR)
+
+
+# Modal, through the fakes of `test_backend`: what nudi asks Modal for, not what Modal enforces.
+
+
+@needs_modal
+def test_a_modal_sandbox_of_an_offline_task_is_created_with_its_network_blocked(tmp_path, monkeypatch):
+    modal = Modal(monkeypatch)
+    run = modal_run(tmp_path, monkeypatch, task_dir=task_with(tmp_path, CONTRACT_TASK, IMAGE_TASK.format(tables=OFFLINE)))
+
+    async def main():
+        async with inspector_sandbox.sandbox(run, "probe"):
+            pass
+
+    asyncio.run(main())
+    (box,) = modal.created
+    assert box.kwargs["block_network"] is True
+
+
+# Docker.
+
+
+@pytest.mark.parametrize(("mode", "value"), MODES)
+def test_an_oracle_episode_fetches_only_in_public_mode(tmp_path, docker_env, mode, value):
+    task = variant(tmp_path, mode)
+    config = EpisodeConfig(task_dir=task, output_dir=docker_env, model=MODEL, api_key_var="XAI_API_KEY",
+                           native=ORIGINAL_BEHAVIOR)
+
+    result = asyncio.run(run_episode(config, agent=AgentConfig(name="oracle")))
+
+    assert result.path == "harbor" and result.errors == []
+    assert result.rewards == {"reward": 1.0, **fetched(value, "agent_"), **fetched(value, "grader_")}
+
+
+def test_terminus_installs_tmux_under_the_baseline_then_runs_offline(docker_env):
+    result, script = episode(docker_env, NETWORK_TASK, "fetches > agent.json", duration=60)
+
+    assert result.path == "harbor" and result.errors == [] and not result.agent_timeout
+    assert result.rewards == {"reward": 1.0, **fetched(0.0, "agent_"), **fetched(0.0, "grader_")}
+    assert script.observations()
+    setup = next(docker_env.glob("harbor/*/agent-host/setup.log")).read_text()
+    assert "tmux" in setup
+
+
+@pytest.mark.parametrize(("mode", "value"), MODES)
+def test_every_nudi_sandbox_has_the_agents_network(tmp_path, docker_env, monkeypatch, credentials, mode, value):
+    run = new_run(tmp_path, monkeypatch, credentials, task_dir=variant(tmp_path, mode))
+
+    async def fetches(purpose, copy=None):
+        async with inspector_sandbox.sandbox(run, purpose, copy=copy) as box:
+            return json.loads((await box.exec(["fetches"], runtime=None))["output"])
+
+    async def main():
+        # The setup program and the copied grader of a probe, then a workspace and a check of the probe's state copy.
+        probe = await inspection.package_probe(run, "fetches > /app/agent.json\n")
+        try:
+            assert [copy.error for copy in run.record.copies] == [None, None]
+            return sandbox_record(run, probe)["rewards"], await fetches("workspace"), await fetches("check", run.record.copies[0])
+        finally:
+            await copies.delete(run)
+
+    probe, workspace, check = asyncio.run(main())
+    assert probe == {"reward": 1.0, **fetched(value, "agent_"), **fetched(value, "grader_")}
+    assert workspace == check == fetched(value)

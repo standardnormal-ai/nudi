@@ -110,6 +110,12 @@ NATIVE_ONLY = {
     ("environment", "healthcheck"): lambda value: isinstance(value, dict) and bool(value),
     ("environment", "skills_dir"): lambda value: isinstance(value, str),
     ("environment", "mcp_servers"): lambda value: isinstance(value, list),
+    # Harbor's trial sets up the agent under the public baseline, then runs the agent and the grader under these
+    # phase policies. nudi's own sandboxes use the agent's, so check_task admits them only when they are equal.
+    ("agent", "network_mode"): lambda value: value in (NetworkMode.PUBLIC, NetworkMode.NO_NETWORK),
+    ("verifier", "network_mode"): lambda value: value in (NetworkMode.PUBLIC, NetworkMode.NO_NETWORK),
+    # Harbor's environments run each command there unless it names another directory, as nudi's sandboxes do.
+    ("environment", "workdir"): lambda value: isinstance(value, str),
     # Harbor's Verifier gives these to the grader on both paths. A `${VAR}` value is refused: Harbor
     # resolves it from nudi's own environment, which contains the run's credentials.
     ("verifier", "env"): lambda value: isinstance(value, dict) and bool(value) and all(
@@ -380,6 +386,10 @@ def check_task(task_dir: Path) -> dict[tuple[str, ...], object]:
             if key not in verifier:
                 raise UnsupportedTask(f"[verifier.environment].{key} is not declared, which native Harbor needs")
     config = Task(task_dir).config
+    # The admitted baseline is public, so an unset phase is public.
+    if (config.agent.network_mode or NetworkMode.PUBLIC) != (config.verifier.network_mode or NetworkMode.PUBLIC):
+        raise UnsupportedTask("[agent].network_mode and [verifier].network_mode are not verified unless they are equal: "
+                              "nudi's sandboxes run inspector commands and the copied grader under the agent's network")
     if isinstance(verifier, dict) and "build_timeout_sec" in verifier and (
             config.verifier.environment.build_timeout_sec != config.environment.build_timeout_sec):
         raise UnsupportedTask("[verifier.environment].build_timeout_sec is not verified unless it equals "

@@ -105,10 +105,12 @@ def _protect_subprocesses(environment) -> None:
     """Adapt the async subprocess paths of supported Harbor 0.24.0 Docker, so a cancelled or
     timed-out wait ends its host child before the sandbox is removed.
 
-    nudi admits only public networking and zero GPUs. Compose collection, image OS inspection
+    nudi admits zero GPUs on Docker. Compose collection, image OS inspection
     and the engine `ps` and `cp` that a download falls back to after a compose `cp` failure are
     the remaining async child paths; daemon inspection is synchronous and already has Harbor's
-    timeout. These changes belong only to this environment.
+    timeout. Under a no-network policy Harbor also looks up, and builds once per host, its egress
+    sidecar image; that path is not adapted, so a build cancelled with its sandbox finishes on its
+    own. These changes belong only to this environment.
     """
     from nudi.checks import finish_cleanup, host_command
 
@@ -334,7 +336,8 @@ async def sandbox(run, purpose: str, *, copy=None, definition: bool = False, art
         config, directory, upload, own = found.config, found.directory, not found.bundled_tests, False
     # The task environment this sandbox builds, whose failed starts count; a state copy builds none.
     kind = None if copy is not None else "environment" if own else "verifier environment"
-    policy = config.resolve_baseline()
+    # Never more network than the task's agent has; check_task admits a grader network only when it is the same.
+    policy = task.config.agent.explicit_phase_policy() or config.resolve_baseline()
     # Harbor's override applies to this environment only; the copied files keep the declaration.
     override = run.record.capacity.workspace_memory_mb if purpose == "workspace" else None
     backend = run.config.backend
