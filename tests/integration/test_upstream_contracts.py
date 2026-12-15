@@ -821,8 +821,8 @@ def test_deep_agents_workspace_offers_only_file_search_and_shell_tools(tmp_path,
     for expected in ("provider_key_count=0", "host_secret_count=0", "docker_socket_absent", "package"):
         assert expected in output
     record = session.box.record
-    # Only nudi's Python probe, the one shell call and the retention listing ran: no memory or skill reads.
-    assert [entry["argv"][:2] for entry in record.commands] == [["python3", "-c"], ["sh", "-c"], ["sh", "-c"]]
+    # Only nudi's isolated Python probe, the one shell call and the retention listing ran: no memory or skill reads.
+    assert [entry["argv"][:2] for entry in record.commands] == [["python3", "-I"], ["sh", "-c"], ["sh", "-c"]]
     assert record.cleanup["removed"] is True
     assert labelled_containers(f"com.docker.compose.project={record.session_id}") == set()
     assert files_with_secrets(tmp_path / "run") == []
