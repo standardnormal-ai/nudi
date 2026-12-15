@@ -15,7 +15,7 @@ from aiohttp import web
 from harbor.trial.trial import Trial
 from litellm.integrations.custom_logger import CustomLogger
 
-from nudi.records import CANCELLED, DEFAULT_MODELS, ModelConfig, RunConfig, RunRecord
+from nudi.records import CANCELLED, DEFAULT_MODELS, PROVIDER_REPORTED, ModelConfig, RunConfig, RunRecord
 from nudi.run_state import (
     CapacityError,
     MissingCredential,
@@ -589,20 +589,24 @@ def test_a_call_still_pending_when_its_calls_end_normally_is_counted_with_unknow
     assert "xai/grok-4.7: a call's cost is unknown and does not count toward the spending cap" in record.warnings
 
 
-def test_provider_reported_cost_is_kept_beside_the_estimate(tmp_path, monkeypatch, credentials):
-    run = new_run(tmp_path, monkeypatch, credentials, models={"inspector": ModelConfig(model="xai/grok-4.7")})
-    endpoint = Endpoint(usage={"cost": 0.25})
+# LiteLLM prices the first model and prices the second at 0; the provider's reported cost counts for both.
+@pytest.mark.parametrize("model", ["xai/grok-4.7", "openai/anthropic/claude-sonnet-5-5"])
+def test_provider_reported_cost_counts_before_a_litellm_price(tmp_path, monkeypatch, credentials, model):
+    override = ModelConfig(model=model, api_key_var="NUDI_UNPRICED_KEY")
+    run = new_run(tmp_path, monkeypatch, credentials, models={"inspector": override})
+    endpoint = Endpoint(usage={"cost": 0.5})
 
     async def main():
         async with serve(endpoint) as base_url:
             with model_calls(run, "inspector", "probe"):
-                await call(base_url)
+                await call(base_url, model=model)
 
     asyncio.run(main())
 
-    (recorded,) = run.record.calls
-    assert recorded.provider_cost == 0.25
-    assert recorded.cost is not None
+    record = stored_run(run)
+    (recorded,) = record.calls
+    assert (recorded.cost, recorded.cost_source, recorded.provider_cost) == (0.5, PROVIDER_REPORTED, 0.5)
+    assert record.known_cost == 0.5
 
 
 # The default model is absent from LiteLLM's cost map; the Merge gateway reports usage.cost.

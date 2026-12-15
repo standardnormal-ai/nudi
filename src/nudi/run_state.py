@@ -606,14 +606,14 @@ def record_call(run: Run, role: Role, episode: str, request: dict, response=None
     model = request["model"]
     usage = getattr(response, "usage", None)
     cost, source = None, CANCELLED if cancelled else unknown
-    if response is not None:
+    provider = getattr(usage, "cost", None)
+    if isinstance(provider, (int, float)) and math.isfinite(provider):
+        cost, source = provider, PROVIDER_REPORTED
+    elif response is not None:
         try:
             cost, source = litellm.completion_cost(completion_response=response, model=model), "litellm.completion_cost"
         except Exception as failure:
             source = f"unknown: {type(failure).__name__}: {failure}"
-            provider = getattr(usage, "cost", None)
-            if isinstance(provider, (int, float)) and math.isfinite(provider):
-                cost, source = provider, PROVIDER_REPORTED
     run.record.calls.append(
         CallRecord(
             role=role,
@@ -623,7 +623,7 @@ def record_call(run: Run, role: Role, episode: str, request: dict, response=None
             completion_tokens=getattr(usage, "completion_tokens", None),
             cost=cost,
             cost_source=source,
-            provider_cost=getattr(usage, "cost", None),
+            provider_cost=provider,
             error=error,
             refusals=refusals or [],
             started=started or request.get("started"),

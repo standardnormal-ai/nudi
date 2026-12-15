@@ -199,8 +199,8 @@ class CallRecord(BaseModel):
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
     cost: float | None
-    """US dollars, a LiteLLM estimate or, when LiteLLM has no price, the provider's
-    `usage.cost` (`cost_source` says which); None when unknown, never zero by default."""
+    """US dollars, the provider's `usage.cost` or, when the provider reported none, a LiteLLM
+    estimate (`cost_source` says which); None when unknown, never zero by default."""
     cost_source: str
     provider_cost: float | None = None
     """The provider's own `usage.cost`, when it reported one."""
