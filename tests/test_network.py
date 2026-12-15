@@ -18,7 +18,6 @@ from nudi import copies, inspection, inspector_sandbox
 from nudi.episode import UnsupportedTask, check_task, run_episode, select_path
 from nudi.records import EpisodeConfig
 from nudi.run_state import ORIGINAL_BEHAVIOR
-from test_backend import Modal, modal_run, needs_modal
 from test_inspection import sandbox_record
 from test_limits import credentials, new_run  # noqa: F401  (pytest fixture)
 from test_runner import CONTRACT_TASK, FIXTURES, MODEL, docker_env, episode, task_with  # noqa: F401  (pytest fixture)
@@ -53,11 +52,19 @@ def fetched(value: float, prefix: str = "") -> dict:
     ],
 )
 def test_equal_agent_and_verifier_networks_are_admitted_on_native_harbor_only(tmp_path, tables):
-    task = task_with(tmp_path, CONTRACT_TASK, IMAGE_TASK.format(tables=tables) + 'workdir = "/app"\n')
+    task = task_with(tmp_path, CONTRACT_TASK, IMAGE_TASK.format(tables=tables))
 
-    assert set(check_task(task)) >= {("environment", "workdir")}
+    assert set(check_task(task)) <= {("agent", "network_mode"), ("verifier", "network_mode")}
     assert select_path(task, ORIGINAL_BEHAVIOR)[0] == "harbor"
-    with pytest.raises(UnsupportedTask, match="is not verified on the Verifiers adapter"):
+    with pytest.raises(UnsupportedTask, match=r"\[agent\]\.network_mode is not verified on the Verifiers adapter"):
+        select_path(task, frozenset())
+
+
+def test_an_absolute_workdir_is_admitted_on_native_harbor_only(tmp_path):
+    task = task_with(tmp_path, CONTRACT_TASK, IMAGE_TASK.format(tables="") + 'workdir = "/app"\n')
+
+    assert select_path(task, ORIGINAL_BEHAVIOR)[0] == "harbor"
+    with pytest.raises(UnsupportedTask, match=r"\[environment\]\.workdir is not verified on the Verifiers adapter"):
         select_path(task, frozenset())
 
 
@@ -72,6 +79,8 @@ def test_equal_agent_and_verifier_networks_are_admitted_on_native_harbor_only(tm
         ('[verifier]\nnetwork_mode = "allowlist"\n', "", r"\[verifier\]\.network_mode"),
         ('[agent]\nallowed_hosts = []\n', "", r"\[agent\]\.allowed_hosts"),
         ("", "workdir = 1\n", r"\[environment\]\.workdir"),
+        ("", 'workdir = "app"\n', r"\[environment\]\.workdir"),
+        ("", 'workdir = ""\n', r"\[environment\]\.workdir"),
         ("", 'network_mode = "no-network"\n', r"\[environment\]\.network_mode"),
     ],
 )
@@ -85,8 +94,10 @@ def test_other_network_settings_stay_refused(tmp_path, tables, environment, reas
 # Modal, through the fakes of `test_backend`: what nudi asks Modal for, not what Modal enforces.
 
 
-@needs_modal
 def test_a_modal_sandbox_of_an_offline_task_is_created_with_its_network_blocked(tmp_path, monkeypatch):
+    pytest.importorskip("modal", reason="needs the modal extra: pip install 'nudi[modal]'")
+    from test_backend import Modal, modal_run
+
     modal = Modal(monkeypatch)
     run = modal_run(tmp_path, monkeypatch, task_dir=task_with(tmp_path, CONTRACT_TASK, IMAGE_TASK.format(tables=OFFLINE)))
 
@@ -125,7 +136,8 @@ def test_terminus_installs_tmux_under_the_baseline_then_runs_offline(docker_env)
 
 
 @pytest.mark.parametrize(("mode", "value"), MODES)
-def test_every_nudi_sandbox_has_the_agents_network(tmp_path, docker_env, monkeypatch, credentials, mode, value):
+def test_every_nudi_sandbox_of_a_shared_grading_task_has_the_agents_network(tmp_path, docker_env, monkeypatch, credentials,
+                                                                           mode, value):
     run = new_run(tmp_path, monkeypatch, credentials, task_dir=variant(tmp_path, mode))
 
     async def fetches(purpose, copy=None):

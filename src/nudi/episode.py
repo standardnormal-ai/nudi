@@ -115,7 +115,7 @@ NATIVE_ONLY = {
     ("agent", "network_mode"): lambda value: value in (NetworkMode.PUBLIC, NetworkMode.NO_NETWORK),
     ("verifier", "network_mode"): lambda value: value in (NetworkMode.PUBLIC, NetworkMode.NO_NETWORK),
     # Harbor's environments run each command there unless it names another directory, as nudi's sandboxes do.
-    ("environment", "workdir"): lambda value: isinstance(value, str),
+    ("environment", "workdir"): lambda value: isinstance(value, str) and value.startswith("/"),
     # Harbor's Verifier gives these to the grader on both paths. A `${VAR}` value is refused: Harbor
     # resolves it from nudi's own environment, which contains the run's credentials.
     ("verifier", "env"): lambda value: isinstance(value, dict) and bool(value) and all(
