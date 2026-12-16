@@ -1958,7 +1958,8 @@ class StreamedAnswers:
     """The model gateway's chat completions: an answer and its reasoning text streamed in pieces with two tool calls, then
     its usage in the final chunk; a request that does not stream gets the same usage at once. Each of `troubles` spoils
     one try first: "stall" goes silent after the first chunk, "error frame" sends the gateway's error frame under status
-    200, "early end" ends the stream after the first chunk, "no usage" sends no usage chunk, "busy" is a 503."""
+    200, "early end" ends the stream after the first chunk, "no usage" sends no usage chunk, "tokens last" sends a second usage
+    chunk with the tokens but no cost, "busy" is a 503."""
 
     def __init__(self, *troubles):
         self.troubles, self.requests = list(troubles), []
@@ -1982,6 +1983,8 @@ class StreamedAnswers:
         events = [{"choices": [{"index": 0, "delta": delta}]} for delta in deltas]
         events += [{"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]}]
         events += [] if trouble == "no usage" else [{"choices": [], "usage": STREAM_USAGE}]
+        if trouble == "tokens last":
+            events += [{"choices": [], "usage": {name: value for name, value in STREAM_USAGE.items() if name != "cost"}}]
         for number, event in enumerate(events):
             await response.write(f"data: {json.dumps({**head, 'object': 'chat.completion.chunk', **event})}\n\n".encode())
             if number == 0 and trouble == "stall":
@@ -2019,6 +2022,23 @@ def test_a_streamed_answer_reaches_the_agent_as_one_message_and_is_recorded_as_o
     fields = ("prompt_tokens", "completion_tokens", "cost", "cost_source", "provider_cost", "error")
     streamed, whole = ([call[name] for name in fields] for call in json.loads((run.config.output_dir / "run.json").read_text())["calls"])
     assert streamed == whole == [1200, 85, 0.0031, PROVIDER_REPORTED, 0.0031, None]
+
+
+def test_a_provider_cost_on_an_earlier_usage_chunk_is_recorded_when_the_last_one_has_tokens_only(tmp_path, monkeypatch, credentials):
+    """A provider may send its charge on one usage chunk and the token counts again on a later one without it; the charge
+    is still recorded as the provider's."""
+    run = new_run(tmp_path, monkeypatch, credentials)
+    endpoint = StreamedAnswers("tokens last")
+
+    async def ask():
+        async with serve(endpoint) as base:
+            config = run.record.models["inspector"].model_copy(update={"api_base": base})
+            with run_state.model_calls(run, "inspector", "hack-session-1"):
+                await inspector.chat_model(config, run.keys["inspector"]).ainvoke("hi")
+
+    asyncio.run(ask())
+    [call] = json.loads((run.config.output_dir / "run.json").read_text())["calls"]
+    assert [call["cost"], call["cost_source"], call["provider_cost"]] == [0.0031, PROVIDER_REPORTED, 0.0031]
 
 
 def test_a_streamed_answer_without_a_provider_cost_records_the_litellm_estimate_as_one(tmp_path, monkeypatch, credentials):

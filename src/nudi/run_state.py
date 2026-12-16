@@ -780,9 +780,9 @@ async def streamed(acompletion, *, estimate=True, **kwargs):
     reported = any(getattr(chunk, "usage", None) is not None for chunk in stream.chunks)
     if reported:
         # LiteLLM writes its own estimate into the usage.cost of the last chunk it returns; the provider's cost, if
-        # any, is on the last usage chunk it received.
-        usage = next(chunk.usage for chunk in reversed(stream.chunks) if getattr(chunk, "usage", None) is not None)
-        response.usage.cost = getattr(usage, "cost", None)
+        # any, is on the last usage chunk it received that has one, as a later one may carry token counts only.
+        response.usage.cost = next((cost for chunk in reversed(stream.chunks)
+                                    if (cost := getattr(getattr(chunk, "usage", None), "cost", None)) is not None), None)
     settle(call, response, unknown=None if reported else "unknown: the stream reported no usage")
     if not (reported or estimate):
         del response.usage
