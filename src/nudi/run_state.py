@@ -613,6 +613,9 @@ def record_call(run: Run, role: Role, episode: str, request: dict, response=None
     # Only a finite, non-negative number is a charge; anything else falls back to LiteLLM's estimate.
     if isinstance(provider, bool) or not isinstance(provider, (int, float)) or not 0 <= provider < math.inf:
         provider = None
+        # LiteLLM's estimate reads usage.cost too and, for some providers, returns the rejected value as the price.
+        if getattr(usage, "cost", None) is not None:
+            usage.cost = None
     if provider is not None:
         cost, source = provider, PROVIDER_REPORTED
     elif response is not None:
