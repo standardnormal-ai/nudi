@@ -837,7 +837,7 @@ def test_workspace_memory_override_reaches_docker_beside_an_experiment_at_task_l
     from nudi.run_state import start_run
 
     credentials = tmp_path / "credentials.env"
-    credentials.write_text(f"MERGE_GATEWAY_API_KEY={PROVIDER_KEY}\n")
+    credentials.write_text(f"NEBIUS_API_KEY={PROVIDER_KEY}\n")
     run = start_run(RunConfig(task_dir=CONTRACT_TASK, output_dir=tmp_path / "run", credentials_file=credentials,
                               workspace_memory_mb=256), frozenset({"inspector"}))
 

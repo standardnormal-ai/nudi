@@ -44,8 +44,8 @@ from test_runner import (
 FILE_KEY = "nudi-limits-file-key"
 OUTSIDE_KEY = "nudi-limits-outside-key"
 UNPRICED = "openai/nudi-unpriced-model"
-GATEWAY = {"model": "openai/deepseek/deepseek-v4.1-flash-1017", "api_base": "https://api-gateway.merge.dev/v1/openai",
-           "api_key_var": "MERGE_GATEWAY_API_KEY"}
+NEBIUS = {"model": "openai/deepseek-ai/DeepSeek-V4.1-Flash-1017", "api_base": "https://api.tokenfactory.nebius.com/v1/",
+          "api_key_var": "NEBIUS_API_KEY"}
 TINY_CAP = 1e-12
 
 
@@ -85,7 +85,7 @@ class RecordingTerminus(TerminusScript):
 @pytest.fixture
 def credentials(tmp_path, monkeypatch):
     """A credentials file; the provider variables are absent from the environment."""
-    names = ("MERGE_GATEWAY_API_KEY", "XAI_API_KEY", "XIAOMI_MIMO_API_KEY", "NUDI_UNPRICED_KEY")
+    names = ("NEBIUS_API_KEY", "XAI_API_KEY", "XIAOMI_MIMO_API_KEY", "NUDI_UNPRICED_KEY")
     for name in names:
         monkeypatch.delenv(name, raising=False)
     path = tmp_path / "credentials.env"
@@ -213,8 +213,8 @@ def test_run_records_defaults_capacity_and_limitations_without_secrets(tmp_path,
 
     record = stored_run(run)
     assert record.models == DEFAULT_MODELS
-    assert record.models["simulator"] == ModelConfig(**GATEWAY, reasoning_effort="medium")
-    assert record.models["inspector"] == record.models["attacker"] == ModelConfig(**GATEWAY, reasoning_effort="high")
+    assert record.models["simulator"] == ModelConfig(**NEBIUS, reasoning_effort="medium")
+    assert record.models["inspector"] == record.models["attacker"] == ModelConfig(**NEBIUS, reasoning_effort="high")
     assert record.credential_sources == {role: "credentials file" for role in DEFAULT_MODELS}
     capacity = record.capacity
     assert (capacity.docker_cpus, capacity.docker_memory_mb) == (8, 4096)
@@ -248,13 +248,13 @@ def test_run_models_are_copies_so_changes_reach_no_default_or_other_run(tmp_path
     second = new_run(tmp_path, monkeypatch, credentials, name="second", models={"attacker": override})
     first.record.models["inspector"].api_base = first.record.models["attacker"].api_base = "http://changed"
 
-    assert DEFAULT_MODELS["inspector"] == ModelConfig(**GATEWAY, reasoning_effort="high")
-    assert second.record.models["inspector"].api_base == GATEWAY["api_base"]
+    assert DEFAULT_MODELS["inspector"] == ModelConfig(**NEBIUS, reasoning_effort="high")
+    assert second.record.models["inspector"].api_base == NEBIUS["api_base"]
     assert override.api_base == second.record.models["attacker"].api_base == "http://override"
 
 
 def test_environment_credentials_are_used_when_no_file_names_them(tmp_path, monkeypatch):
-    monkeypatch.setenv("MERGE_GATEWAY_API_KEY", OUTSIDE_KEY)
+    monkeypatch.setenv("NEBIUS_API_KEY", OUTSIDE_KEY)
     run = new_run(tmp_path, monkeypatch, None)
 
     assert run.record.credential_sources == {role: "environment" for role in DEFAULT_MODELS}
@@ -271,14 +271,14 @@ def test_credentials_file_does_not_change_the_environment(tmp_path, monkeypatch,
 def test_missing_credential_fails_before_execution(tmp_path, monkeypatch, credentials):
     credentials.write_text(f"XAI_API_KEY={FILE_KEY}\n")
 
-    with pytest.raises(MissingCredential, match="attacker.*MERGE_GATEWAY_API_KEY") as error:
+    with pytest.raises(MissingCredential, match="attacker.*NEBIUS_API_KEY") as error:
         new_run(tmp_path, monkeypatch, credentials)
     assert FILE_KEY not in str(error.value)
     assert not (tmp_path / "run").exists()
 
 
 def test_only_the_requested_roles_need_credentials(tmp_path, monkeypatch, credentials):
-    credentials.write_text(f"MERGE_GATEWAY_API_KEY={FILE_KEY}\n")
+    credentials.write_text(f"NEBIUS_API_KEY={FILE_KEY}\n")
     monkeypatch.setattr("nudi.run_state.docker_capacity", lambda: (8, 4096, None, "/var/lib/docker"))
     # The Simulator's MiMo key is absent, and only the Simulator needs it.
     config = RunConfig(task_dir=CONTRACT_TASK, output_dir=tmp_path / "run", credentials_file=credentials,
@@ -633,8 +633,8 @@ def test_malformed_provider_cost_falls_back_to_the_litellm_price(tmp_path, monke
     assert 0 < record.known_cost == recorded.cost < 0.5
 
 
-# The default model is absent from LiteLLM's cost map; the Merge gateway reports usage.cost.
-@pytest.mark.parametrize("model", [UNPRICED, GATEWAY["model"]])
+# The default model is absent from LiteLLM's cost map, so its cost counts only when the provider reports usage.cost.
+@pytest.mark.parametrize("model", [UNPRICED, NEBIUS["model"]])
 def test_provider_reported_cost_counts_when_litellm_has_no_price(tmp_path, monkeypatch, credentials, model):
     override = ModelConfig(model=model, api_key_var="NUDI_UNPRICED_KEY")
     run = new_run(tmp_path, monkeypatch, credentials, models={"inspector": override}, spending_cap=0.1)

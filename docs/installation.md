@@ -71,7 +71,7 @@ Harbor writes each task to `<output-dir>/<dataset-name>/<task-name>/`. Pass one 
 
 ## Configure models and credentials
 
-Without `--config`, every role uses `openai/deepseek/deepseek-v4.1-flash-1017` through the Merge gateway at `https://api-gateway.merge.dev/v1/openai` and reads its key from `MERGE_GATEWAY_API_KEY`. The key must have access to that model. Put `MERGE_GATEWAY_API_KEY=your-key` in a credentials file outside the task folder and pass `--credentials-file /path/to/credentials.env`, or set the environment variable.
+Without `--config`, every role uses `openai/deepseek-ai/DeepSeek-V4.1-Flash-1017` through Nebius Token Factory at `https://api.tokenfactory.nebius.com/v1/` and reads its key from `NEBIUS_API_KEY`. The key must have access to that model. Put `NEBIUS_API_KEY=your-key` in a credentials file outside the task folder and pass `--credentials-file /path/to/credentials.env`, or set the environment variable. LiteLLM has no price for this model and Nebius reports none, so the default's inference cost is unknown and `--spending-cap` does not count it.
 
 For any other OpenAI-compatible provider or gateway, write `nudi.toml` with all three roles:
 

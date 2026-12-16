@@ -337,9 +337,9 @@ def test_the_summary_lists_each_answer_line_cost_and_folder_without_a_combined_v
 def test_an_environment_error_reaches_the_summary_and_stderr_only_redacted(tmp_path, monkeypatch, capsys):
     """An error raised past a run is not redacted by it, so the batch redacts every configured credential value."""
     from_environment, from_file = "sk-batch-environment-0123456789-tail", "sk-batch-file-0123456789"
-    monkeypatch.setenv("MERGE_GATEWAY_API_KEY", from_environment)
+    monkeypatch.setenv("NEBIUS_API_KEY", from_environment)
     # The file's value for the same variable is a prefix of the environment's, so it must not be replaced first.
-    (tmp_path / "keys.env").write_text(f"OTHER_API_KEY={from_file}\nMERGE_GATEWAY_API_KEY={from_environment[:-5]}\n")
+    (tmp_path / "keys.env").write_text(f"OTHER_API_KEY={from_file}\nNEBIUS_API_KEY={from_environment[:-5]}\n")
     config = tmp_path / "nudi.toml"
     config.write_text('[models.attacker]\nmodel = "openai/your-model"\napi_key_var = "OTHER_API_KEY"\n')
     Runs(monkeypatch, outcomes={"task-a": RuntimeError(f"provider echoed {from_environment}"),

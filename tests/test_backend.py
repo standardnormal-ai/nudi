@@ -866,12 +866,12 @@ def refused(capsys, tmp_path, argv) -> str:
 
 @pytest.mark.parametrize("folder", ["missing", "no task.toml"])
 def test_a_folder_that_is_not_a_task_is_refused_before_credentials_are_checked(tmp_path, monkeypatch, capsys, folder):
-    monkeypatch.delenv("MERGE_GATEWAY_API_KEY", raising=False)
+    monkeypatch.delenv("NEBIUS_API_KEY", raising=False)
     task = tmp_path / "task"
     if folder == "no task.toml":
         task.mkdir()
     error = refused(capsys, tmp_path, ["send-nudis", str(task), "--output", str(tmp_path / "run")])
-    assert "task.toml" in error and "MERGE_GATEWAY_API_KEY" not in error
+    assert "task.toml" in error and "NEBIUS_API_KEY" not in error
 
 
 def test_a_missing_output_says_the_flag_is_required(tmp_path, capsys):
